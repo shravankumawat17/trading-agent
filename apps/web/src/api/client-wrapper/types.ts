@@ -1,0 +1,22 @@
+import type { components } from "@/api/generated/schema";
+
+export type AssetType = components["schemas"]["AssetType"];
+export type RunStatus = components["schemas"]["RunStatus"];
+export type Stage = components["schemas"]["Stage"];
+export type ResearchRequest = components["schemas"]["ResearchRequest-Input"];
+export type Session = components["schemas"]["Session"];
+export type Run = components["schemas"]["Run"];
+export type RunEvent = components["schemas"]["RunEvent"];
+export type CandidateDecision = components["schemas"]["CandidateDecision"];
+export type AllocationResult = components["schemas"]["AllocationResult"];
+export type ResearchReport = components["schemas"]["ResearchReport"];
+export type AssetSeries = components["schemas"]["AssetSeries"];
+export type Candle = components["schemas"]["Candle"];
+export type NavPoint = components["schemas"]["NavPoint"];
+export type EvidenceRef = components["schemas"]["EvidenceRef"];
+export type Portfolio = components["schemas"]["Portfolio"];
+export type PortfolioEntry = components["schemas"]["PortfolioEntry-Input"];
+export type EntryResult = components["schemas"]["EntryResult"];
+export type PortfolioValuation = components["schemas"]["PortfolioValuation"];
+export type ErrorEnvelope = components["schemas"]["ErrorEnvelope"];
+export type MessageResult = components["schemas"]["MessageResult"];
