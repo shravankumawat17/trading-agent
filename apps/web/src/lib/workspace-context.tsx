@@ -1,0 +1,98 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createApiClient } from "@/api/client-wrapper/client";
+import type { Session } from "@/api/client-wrapper/types";
+import { demoAdapter, resetDemoState } from "./demo-adapter";
+
+export type TransportMode = "checking" | "demo" | "live";
+
+interface WorkspaceContextValue {
+  mode: TransportMode;
+  sessions: Session[];
+  refreshSessions: () => Promise<void>;
+  resetDemo: () => void;
+  setPreferredMode: (mode: "auto" | "demo") => void;
+  preferredMode: "auto" | "demo";
+}
+
+const WorkspaceContext = createContext<WorkspaceContextValue>({
+  mode: "demo",
+  sessions: [],
+  refreshSessions: async () => {},
+  resetDemo: () => {},
+  setPreferredMode: () => {},
+  preferredMode: "auto",
+});
+
+export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
+  const [preferredMode, setPreferredModeState] = useState<"auto" | "demo">("demo");
+  const [mode, setMode] = useState<TransportMode>("demo");
+  const [sessions, setSessions] = useState<Session[]>([]);
+
+  const refreshSessions = useCallback(async () => {
+    const pref =
+      typeof window !== "undefined" ? (window.localStorage.getItem("ira-mode") as "auto" | "demo" | null) : null;
+    const effectivePref = pref === "auto" ? "auto" : "demo";
+    setPreferredModeState(effectivePref);
+
+    if (effectivePref === "demo") {
+      setMode("demo");
+      setSessions(demoAdapter.listSessions());
+      return;
+    }
+
+    try {
+      const client = createApiClient();
+      const res = await client.GET("/api/v1/sessions");
+      if (res.data) {
+        setMode("live");
+        setSessions(res.data.items);
+        return;
+      }
+    } catch {
+      // Backend disconnected — gracefully enter explicitly labelled Demo mode
+    }
+    setMode("demo");
+    setSessions(demoAdapter.listSessions());
+  }, []);
+
+  useEffect(() => {
+    refreshSessions();
+  }, [refreshSessions]);
+
+  const setPreferredMode = useCallback(
+    (next: "auto" | "demo") => {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem("ira-mode", next);
+      }
+      setPreferredModeState(next);
+      refreshSessions();
+    },
+    [refreshSessions],
+  );
+
+  const resetDemo = useCallback(() => {
+    resetDemoState();
+    refreshSessions();
+  }, [refreshSessions]);
+
+  return (
+    <WorkspaceContext.Provider
+      value={{
+        mode,
+        sessions,
+        refreshSessions,
+        resetDemo,
+        setPreferredMode,
+        preferredMode,
+      }}
+    >
+      {children}
+    </WorkspaceContext.Provider>
+  );
+}
+
+export function useWorkspace() {
+  return useContext(WorkspaceContext);
+}
