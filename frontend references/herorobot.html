@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FinRobot 3D Robot</title>
+
+    <!--
+      FinRobot 3D robot - reusable embed
+      ----------------------------------
+      The robot is a Spline 3D scene. To use it in any frontend project,
+      copy these two lines into your page:
+
+        <script type="module" src="https://unpkg.com/@splinetool/viewer@1.9.54/build/spline-viewer.js"></script>
+        <spline-viewer url="https://prod.spline.design/kZDDjO5HuC9GJUM2/scene.splinecode"></spline-viewer>
+
+      In React or Vue, put the <script> tag once in index.html and render
+      the <spline-viewer> element from a component. Set its size with CSS.
+
+      The scene is loaded from the public Spline URL used by finrobot.ai/login.
+      Make sure you have permission from the scene owner to use it.
+    -->
+
+    <style>
+        html,
+        body {
+            margin: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #0a0a0a;
+        }
+
+        .robot-stage {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            background: #0a0a0a;
+        }
+
+        spline-viewer {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* On tall, narrow screens keep a 4:5 frame so the robot is not cropped. */
+        @media (max-aspect-ratio: 9 / 10) {
+            spline-viewer {
+                width: min(100vw, 80vh);
+                width: min(100vw, 80dvh);
+                height: min(125vw, 100vh);
+                height: min(125vw, 100dvh);
+            }
+        }
+    </style>
+
+    <script type="module" src="https://unpkg.com/@splinetool/viewer@1.9.54/build/spline-viewer.js"></script>
+</head>
+
+<body>
+    <div class="robot-stage">
+        <spline-viewer url="https://prod.spline.design/kZDDjO5HuC9GJUM2/scene.splinecode"></spline-viewer>
+    </div>
+</body>
+
+</html>

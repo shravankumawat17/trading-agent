@@ -1,0 +1,5 @@
+1. https://shadcn-fintech.vercel.app/dashboard (for layout and overall reference)
+
+2. https://www.tradingview.com/ (this website is a broker platofrom but has most interesting ui and frenteend feauture implement all the important design and structure from this)
+
+3.https://v0-optimus-delta.vercel.app/( this url is for hero section instead of that circle and thing you have to use the 3d robot whose html is present in the same folder)
