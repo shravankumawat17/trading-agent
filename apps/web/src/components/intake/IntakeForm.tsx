@@ -5,43 +5,112 @@ import { useState } from "react";
 import { createApiClient } from "@/api/client-wrapper/client";
 import { createIdempotencyKey, parseApiError } from "@/api/client-wrapper/errors";
 import type { AssetType, ResearchRequest } from "@/api/client-wrapper/types";
+import { IconArrowRight } from "@/components/ui/Icons";
+import { demoAdapter } from "@/lib/demo-adapter";
 import { ASSET_TYPE_LABELS } from "@/lib/format";
+import { useWorkspace } from "@/lib/workspace-context";
 
-const ALL_ASSET_TYPES: AssetType[] = ["equity", "etf", "open_end_fund", "commodity_etf", "commodity_fund"];
+const ALL_ASSET_TYPES: AssetType[] = [
+  "equity",
+  "etf",
+  "open_end_fund",
+  "commodity_etf",
+  "commodity_fund",
+];
 
-export function IntakeForm({ existingSessionId }: { existingSessionId?: string }) {
+const PRESETS: Array<{
+  label: string;
+  capital: string;
+  horizon: string;
+  unit: ResearchRequest["horizon"]["unit"];
+  assetTypes: AssetType[];
+  risk: NonNullable<ResearchRequest["risk"]>;
+  instructions: string;
+}> = [
+  {
+    label: "INR 5,000 · 30d Equities (Golden)",
+    capital: "5000.00",
+    horizon: "30",
+    unit: "calendar_day",
+    assetTypes: ["equity"],
+    risk: "moderate",
+    instructions: "Evaluate INR 5,000 for 30 calendar days across Indian cash equities with moderate risk.",
+  },
+  {
+    label: "INR 10,000 · ETF + Gold ETF",
+    capital: "10000.00",
+    horizon: "90",
+    unit: "calendar_day",
+    assetTypes: ["etf", "commodity_etf"],
+    risk: "moderate",
+    instructions: "Compare broad ETF vs Gold ETF exposure using synthetic fixture records.",
+  },
+  {
+    label: "INR 2,500 · Mutual Fund (NAV)",
+    capital: "2500.00",
+    horizon: "6",
+    unit: "month",
+    assetTypes: ["open_end_fund"],
+    risk: "low",
+    instructions: "Inspect open-ended mutual fund NAV series and minimum purchase rules.",
+  },
+];
+
+export function IntakeForm({
+  compact = false,
+  existingSessionId,
+  parentRunId,
+}: {
+  compact?: boolean;
+  existingSessionId?: string;
+  parentRunId?: string;
+}) {
   const router = useRouter();
-  const [title, setTitle] = useState("INR 5,000 One-Month Equity Research");
-  const [capitalInr, setCapitalInr] = useState("5000.00");
+  const { mode, refreshSessions } = useWorkspace();
+  const [title, setTitle] = useState("INR 5,000 Equity Research");
+  const [capital, setCapital] = useState("5000.00");
   const [horizonValue, setHorizonValue] = useState("30");
   const [horizonUnit, setHorizonUnit] = useState<ResearchRequest["horizon"]["unit"]>("calendar_day");
   const [assetTypes, setAssetTypes] = useState<AssetType[]>(["equity"]);
-  const [objective, setObjective] = useState<ResearchRequest["objective"]>("risk_adjusted_opportunity");
-  const [risk, setRisk] = useState<ResearchRequest["risk"]>("moderate");
+  const [objective, setObjective] = useState<NonNullable<ResearchRequest["objective"]>>("risk_adjusted_opportunity");
+  const [risk, setRisk] = useState<NonNullable<ResearchRequest["risk"]>>("moderate");
   const [sectors, setSectors] = useState("");
-  const [excludedInstruments, setExcludedInstruments] = useState("");
+  const [exclusions, setExclusions] = useState("");
+  const [instrumentIds, setInstrumentIds] = useState("");
   const [maxPositions, setMaxPositions] = useState("3");
-  const [allowCash, setAllowCash] = useState(true);
   const [instructions, setInstructions] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const toggleAsset = (kind: AssetType) => {
-    setAssetTypes((prev) => (prev.includes(kind) ? prev.filter((item) => item !== kind) : [...prev, kind]));
+  const toggleAssetType = (type: AssetType) => {
+    setAssetTypes((prev) =>
+      prev.includes(type) ? prev.filter((item) => item !== type) : [...prev, type],
+    );
   };
 
-  const handleSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const applyPreset = (p: (typeof PRESETS)[number]) => {
+    setTitle(p.label);
+    setCapital(p.capital);
+    setHorizonValue(p.horizon);
+    setHorizonUnit(p.unit);
+    setAssetTypes(p.assetTypes);
+    setRisk(p.risk);
+    setInstructions(p.instructions);
+    setError(null);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
 
-    const parsedCapital = Number(capitalInr);
-    if (!Number.isFinite(parsedCapital) || parsedCapital <= 0) {
-      setError("Enter a positive investment capital amount in INR.");
+    const trimmedCapital = capital.trim();
+    if (!/^\d+(\.\d{1,2})?$/.test(trimmedCapital) || Number(trimmedCapital) <= 0) {
+      setError("Enter a valid positive INR capital amount (up to 2 decimal places).");
       return;
     }
-    const parsedHorizon = Number.parseInt(horizonValue, 10);
-    if (!Number.isFinite(parsedHorizon) || parsedHorizon <= 0 || parsedHorizon > 3650) {
-      setError("Horizon must be a whole number between 1 and 3,650.");
+    const hv = Number(horizonValue);
+    if (!Number.isInteger(hv) || hv <= 0) {
+      setError("Horizon must be a positive whole number.");
       return;
     }
     if (assetTypes.length === 0) {
@@ -49,85 +118,102 @@ export function IntakeForm({ existingSessionId }: { existingSessionId?: string }
       return;
     }
 
+    const requestBody: ResearchRequest = {
+      allow_cash: true,
+      capital_inr: trimmedCapital,
+      horizon: { value: hv, unit: horizonUnit },
+      asset_types: assetTypes,
+      objective,
+      risk,
+      sectors: sectors.split(",").map((s) => s.trim()).filter(Boolean),
+      excluded_instruments: exclusions.split(",").map((s) => s.trim()).filter(Boolean),
+      instrument_ids: instrumentIds.split(",").map((s) => s.trim()).filter(Boolean),
+      maximum_positions: Math.max(1, Math.min(20, Number(maxPositions) || 3)),
+      instructions: instructions.trim(),
+      parent_run_id: parentRunId ?? null,
+      as_of: "2026-12-21T10:00:00Z",
+    };
+
     setSubmitting(true);
     try {
+      if (mode === "demo") {
+        const session = existingSessionId
+          ? { id: existingSessionId }
+          : demoAdapter.createSession(title.trim() || "Untitled research");
+        const run = demoAdapter.createRun(session.id, requestBody);
+        await refreshSessions();
+        router.push(`/sessions/${encodeURIComponent(session.id)}/runs/${encodeURIComponent(run.id)}`);
+        return;
+      }
+
       const client = createApiClient();
       let sessionId = existingSessionId;
-
       if (!sessionId) {
-        const sessRes = await client.POST("/api/v1/sessions", {
+        const sRes = await client.POST("/api/v1/sessions", {
           params: { header: { "Idempotency-Key": createIdempotencyKey("session") } },
-          body: { title: title.trim() || "Untitled research session" },
+          body: { title: title.trim() || "Untitled research" },
         });
-        if (!sessRes.data) {
-          const parsed = parseApiError(sessRes.error, sessRes.response?.status ?? 0);
+        if (!sRes.data) {
+          const parsed = parseApiError(sRes.error, sRes.response.status);
           setError(`${parsed.code}: ${parsed.message}`);
           return;
         }
-        sessionId = sessRes.data.id;
+        sessionId = sRes.data.id;
       }
 
-      const requestBody: ResearchRequest = {
-        capital_inr: parsedCapital.toFixed(2),
-        asset_types: assetTypes,
-        horizon: { unit: horizonUnit, value: parsedHorizon },
-        as_of: "2026-12-21T10:00:00Z",
-        objective,
-        risk,
-        sectors: sectors
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-        excluded_instruments: excludedInstruments
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-        allow_cash: allowCash,
-        maximum_positions: Math.max(1, Number.parseInt(maxPositions, 10) || 3),
-        instructions: instructions.trim(),
-      };
-
-      const runRes = await client.POST("/api/v1/sessions/{session_id}/runs", {
+      const rRes = await client.POST("/api/v1/sessions/{session_id}/runs", {
         params: {
           path: { session_id: sessionId },
           header: { "Idempotency-Key": createIdempotencyKey("run") },
         },
         body: requestBody,
       });
-
-      if (!runRes.data) {
-        const parsed = parseApiError(runRes.error, runRes.response?.status ?? 0);
+      if (!rRes.data) {
+        const parsed = parseApiError(rRes.error, rRes.response.status);
         setError(`${parsed.code}: ${parsed.message}`);
         return;
       }
-
-      router.push(`/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runRes.data.id)}`);
-    } catch {
-      setError("Network error while submitting request to the local backend.");
+      await refreshSessions();
+      router.push(`/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(rRes.data.id)}`);
+    } catch (err) {
+      const parsed = parseApiError(err, 0);
+      setError(`${parsed.code}: ${parsed.message}`);
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <form className="stack" onSubmit={handleSubmit} noValidate>
-      {error && (
-        <div className="banner banner-negative" role="alert">
-          <strong>Request could not be submitted</strong>
-          <span>{error}</span>
+    <form onSubmit={handleSubmit} className="stack-lg" noValidate>
+      {!compact && (
+        <div className="stack" style={{ gap: 6 }}>
+          <span className="small muted" style={{ fontWeight: 600 }}>
+            Synthetic fixture presets
+          </span>
+          <div className="filter-pills">
+            {PRESETS.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                className="filter-pill"
+                onClick={() => applyPreset(p)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
       {!existingSessionId && (
         <div className="field">
-          <label htmlFor="session-title">Session Title</label>
+          <label htmlFor="session-title">Research title</label>
           <input
             id="session-title"
             className="input"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            maxLength={200}
-            required
+            placeholder="e.g., INR 5,000 Equity Research"
           />
         </div>
       )}
@@ -138,23 +224,19 @@ export function IntakeForm({ existingSessionId }: { existingSessionId?: string }
           <input
             id="capital-inr"
             className="input tabular"
-            type="number"
-            step="0.01"
-            min="1"
-            value={capitalInr}
-            onChange={(e) => setCapitalInr(e.target.value)}
+            inputMode="decimal"
+            value={capital}
+            onChange={(e) => setCapital(e.target.value)}
             required
           />
         </div>
 
         <div className="field">
-          <label htmlFor="horizon-value">Holding Horizon</label>
+          <label htmlFor="horizon-value">Horizon value</label>
           <input
             id="horizon-value"
             className="input tabular"
-            type="number"
-            min="1"
-            max="3650"
+            inputMode="numeric"
             value={horizonValue}
             onChange={(e) => setHorizonValue(e.target.value)}
             required
@@ -162,7 +244,7 @@ export function IntakeForm({ existingSessionId }: { existingSessionId?: string }
         </div>
 
         <div className="field">
-          <label htmlFor="horizon-unit">Horizon Unit</label>
+          <label htmlFor="horizon-unit">Horizon unit</label>
           <select
             id="horizon-unit"
             className="select"
@@ -179,13 +261,17 @@ export function IntakeForm({ existingSessionId }: { existingSessionId?: string }
 
       <fieldset className="field" style={{ border: "none", padding: 0, margin: 0 }}>
         <legend style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 6 }}>
-          Permitted Asset Categories
+          Asset categories
         </legend>
         <div className="checkbox-grid">
-          {ALL_ASSET_TYPES.map((kind) => (
-            <label key={kind} className="checkbox-pill">
-              <input type="checkbox" checked={assetTypes.includes(kind)} onChange={() => toggleAsset(kind)} />
-              <span>{ASSET_TYPE_LABELS[kind]}</span>
+          {ALL_ASSET_TYPES.map((type) => (
+            <label key={type} className="checkbox-pill">
+              <input
+                type="checkbox"
+                checked={assetTypes.includes(type)}
+                onChange={() => toggleAssetType(type)}
+              />
+              <span>{ASSET_TYPE_LABELS[type]}</span>
             </label>
           ))}
         </div>
@@ -198,22 +284,22 @@ export function IntakeForm({ existingSessionId }: { existingSessionId?: string }
             id="objective"
             className="select"
             value={objective}
-            onChange={(e) => setObjective(e.target.value as ResearchRequest["objective"])}
+            onChange={(e) => setObjective(e.target.value as NonNullable<ResearchRequest["objective"]>)}
           >
             <option value="risk_adjusted_opportunity">Risk-adjusted opportunity</option>
-            <option value="expected_return">Expected return</option>
             <option value="capital_preservation">Capital preservation</option>
-            <option value="probability_positive">Probability positive</option>
+            <option value="momentum_short_horizon">Short-horizon momentum</option>
+            <option value="income_and_stability">Income & stability</option>
           </select>
         </div>
 
         <div className="field">
-          <label htmlFor="risk">Risk Preference</label>
+          <label htmlFor="risk-tolerance">Risk tolerance</label>
           <select
-            id="risk"
+            id="risk-tolerance"
             className="select"
             value={risk}
-            onChange={(e) => setRisk(e.target.value as ResearchRequest["risk"])}
+            onChange={(e) => setRisk(e.target.value as NonNullable<ResearchRequest["risk"]>)}
           >
             <option value="low">Low</option>
             <option value="moderate">Moderate</option>
@@ -222,61 +308,81 @@ export function IntakeForm({ existingSessionId }: { existingSessionId?: string }
         </div>
 
         <div className="field">
-          <label htmlFor="max-positions">Maximum Positions</label>
+          <label htmlFor="max-positions">Maximum positions</label>
           <input
             id="max-positions"
             className="input tabular"
             type="number"
-            min="1"
-            max="20"
+            min={1}
+            max={20}
             value={maxPositions}
             onChange={(e) => setMaxPositions(e.target.value)}
           />
         </div>
       </div>
 
-      <div className="grid-2">
-        <div className="field">
-          <label htmlFor="sectors">Sector Restrictions (optional, comma-separated)</label>
-          <input
-            id="sectors"
-            className="input"
-            placeholder="e.g. Banking, FMCG"
-            value={sectors}
-            onChange={(e) => setSectors(e.target.value)}
-          />
+      {!compact && (
+        <div className="grid-3">
+          <div className="field">
+            <label htmlFor="sectors">Sector focus (optional)</label>
+            <input
+              id="sectors"
+              className="input"
+              value={sectors}
+              onChange={(e) => setSectors(e.target.value)}
+              placeholder="e.g., IT, Banking"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="instrument-ids">Specific instruments (optional)</label>
+            <input
+              id="instrument-ids"
+              className="input"
+              value={instrumentIds}
+              onChange={(e) => setInstrumentIds(e.target.value)}
+              placeholder="e.g., EQ-A, EQ-D"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="exclusions">Exclude instruments (optional)</label>
+            <input
+              id="exclusions"
+              className="input"
+              value={exclusions}
+              onChange={(e) => setExclusions(e.target.value)}
+              placeholder="e.g., EQ-C"
+            />
+          </div>
         </div>
-        <div className="field">
-          <label htmlFor="exclusions">Excluded Instruments (optional, comma-separated)</label>
-          <input
-            id="exclusions"
-            className="input"
-            placeholder="e.g. EQ-C"
-            value={excludedInstruments}
-            onChange={(e) => setExcludedInstruments(e.target.value)}
-          />
-        </div>
-      </div>
+      )}
 
       <div className="field">
-        <label htmlFor="instructions">Additional Research Instructions (optional)</label>
+        <label htmlFor="instructions">Additional research instructions (optional)</label>
         <textarea
           id="instructions"
           className="textarea"
-          placeholder="Focus on catalysts, liquidity, or specific comparison criteria..."
           value={instructions}
           onChange={(e) => setInstructions(e.target.value)}
-          maxLength={10000}
+          placeholder="Describe thesis constraints, liquidity needs, or specific questions…"
         />
       </div>
 
+      {error && (
+        <div className="banner banner-negative" role="alert">
+          <strong>Request could not be submitted</strong>
+          <span>{error}</span>
+        </div>
+      )}
+
       <div className="row-between">
-        <label className="checkbox-pill">
-          <input type="checkbox" checked={allowCash} onChange={(e) => setAllowCash(e.target.checked)} />
-          <span>Allow holding residual cash when evidence is weak</span>
-        </label>
+        <span className="small muted">
+          {mode === "demo"
+            ? "Runs locally using canonical G0 synthetic fixtures (no live market calls)."
+            : "Idempotent submission via /api/v1/sessions/{id}/runs."}
+        </span>
         <button type="submit" className="btn btn-primary" disabled={submitting}>
-          {submitting ? "Submitting..." : existingSessionId ? "Start Revision Run" : "Start Research Run"}
+          <span>{submitting ? "Submitting…" : existingSessionId ? "Start Revision Run" : "Start Research"}</span>
+          <IconArrowRight size={15} />
         </button>
       </div>
     </form>

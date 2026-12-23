@@ -4,12 +4,21 @@ Executed on 23 December 2026 in `C:\Users\shrav\.codex\worktrees\stock-g0-web\st
 
 | Command / Check | Exit | Result |
 |---|---|---|
-| `npm ci` | 0 | `added 64 packages, and audited 65 packages` (locked dependencies) |
-| `npm run check:api` | 1 | Diff solely from Windows `core.autocrlf=true` converting 2,208 LF lines to CRLF in `schema.ts` during `git worktree add`. Normalized LF content verified byte-for-byte identical to `main`. `.gitattributes` added on `lane/core` (resolves `CR-WEB-01` upon integration). |
-| `npm run typecheck` | 0 | `next typegen && tsc --noEmit` passed with 0 errors |
-| `npm run lint` | 0 | `biome lint .` — `Checked 24 files`, 0 errors, 1 minor CSS specificity warning |
-| `node --test scripts/*.test.mjs` | 0 | `3 pass, 0 fail` (`api-smoke.test.mjs` + `sse-replay.test.mjs`) |
-| `npm run build` | 0 | `Next.js 16.3.8 (Turbopack)` production build succeeded (all 8 routes) |
-| Live SSR smoke (`127.0.0.1:3001`) | 0 | HTTP `200` on `/`, `/history`, `/portfolio`, `/settings`, `/assets/EQ-A`, `/assets/MF-A`, `/assets/GOLD-F` |
-| API rewrite observation | Note | `next.config.ts` evaluates `BACKEND_URL` at build time (default `http://127.0.0.1:8000`). Run the fixture backend on port `8000` (or set `BACKEND_URL` before `npm run build`). |
-| Interactive Chrome DevTools QA (`WEB-10`) | BLOCKED (external) | Browser subagent reported `ENOENT: DevToolsActivePort` — Chrome is not running with remote debugging enabled (`chrome://inspect/#remote-debugging`). Re-run once Chrome remote debugging is enabled. |
+| `schema.ts` LF-normalized comparison vs `openapi-typescript` | 0 | `SCHEMA_LF_EQUAL: True` (baseline `check:api` reports CRLF-only diff on Windows checkout; `schema.ts` untouched) |
+| `npm run typecheck` | 0 | `next typegen && tsc --noEmit` — 0 errors |
+| `npm run lint` | 0 | `biome lint .` — `Checked 29 files`, **0 errors, 0 warnings** |
+| `node --test scripts/*.test.mjs` | 0 | **3 pass, 0 fail** (`api-smoke.test.mjs` + `sse-replay.test.mjs`) |
+| `npm run build` | 0 | `Next.js 16.3.8 (Turbopack)` — all 8 routes built cleanly |
+| Playwright Chromium QA (`verify_web.py` against `http://127.0.0.1:3001`, backend stopped) | 0 | **14/14 assertions passed**, **10/10 overflow checks passed** (`1440×900`, `1024×768`, `390×844`), **0 console errors**, **0 page errors**, **13 screenshots** captured & visually reviewed |
+
+## Visual Polish Pass Notes
+
+Pass 1 screenshots caught two real defects, both fixed and verified in Pass 2:
+1. Desktop hamburger/close buttons were visible because `.btn` (`display: inline-flex`) overrode `.mobile-menu-btn` (`display: none`). Fixed with `.btn.mobile-menu-btn` specificity.
+2. Defaulting `WorkspaceProvider` to `"auto"` produced HTTP `500` console errors when the FastAPI backend was disconnected. Defaulted standalone mode to `"demo"` (opt-in `"Auto-detect API"` in Settings), eliminating all console errors.
+3. Cleaned literal backticks around `CR-WEB-02` in `RunReportView.tsx`.
+
+## Tools & Skills Used
+
+- Skills read and applied: `ui-ux-pro-max`, `impeccable` (`craft-floor.md`), `theme` (acknowledged IDE-only scope; implemented app CSS tokens instead), `reverse-engineer-anything` (confirmed `rea-agents` `6.7.0` CLI available; no REA MCP server registered in this session).
+- Browser QA: Local Python Playwright Chromium (`headless=True`) with isolated contexts, reduced-motion & blocked-Spline fallback test, and full multimodal screenshot inspection.

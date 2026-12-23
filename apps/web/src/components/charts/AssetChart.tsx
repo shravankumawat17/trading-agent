@@ -1,17 +1,24 @@
 "use client";
 
+import { useState } from "react";
 import type { AssetSeries } from "@/api/client-wrapper/types";
 import { formatInr, formatShortDate, formatTimestamp } from "@/lib/format";
 
 export function AssetChart({ series }: { series: AssetSeries }) {
-  const width = 680;
-  const height = 260;
+  const [rangeLimit, setRangeLimit] = useState<number>(0); // 0 = all
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const width = 720;
+  const height = series.series_type === "candles" ? 290 : 250;
   const pad = { top: 20, right: 20, bottom: 38, left: 68 };
   const plotW = width - pad.left - pad.right;
-  const plotH = height - pad.top - pad.bottom;
+  const plotH = series.series_type === "candles" ? 178 : height - pad.top - pad.bottom;
+  const volTop = pad.top + plotH + 14;
+  const volH = 42;
 
   if (series.series_type === "nav") {
-    const points = series.nav ?? [];
+    const allPoints = series.nav ?? [];
+    const points = rangeLimit > 0 ? allPoints.slice(-rangeLimit) : allPoints;
     if (points.length === 0) {
       return (
         <div className="banner banner-info">
@@ -20,6 +27,7 @@ export function AssetChart({ series }: { series: AssetSeries }) {
         </div>
       );
     }
+
     const values = points.map((p) => Number(p.nav));
     const min = Math.min(...values);
     const max = Math.max(...values);
@@ -27,24 +35,54 @@ export function AssetChart({ series }: { series: AssetSeries }) {
     const xFor = (i: number) => pad.left + (points.length === 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
     const yFor = (v: number) => pad.top + plotH - ((v - min) / span) * plotH;
     const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"} ${xFor(i)} ${yFor(Number(p.nav))}`).join(" ");
+    const areaPath = `${linePath} L ${xFor(points.length - 1)} ${pad.top + plotH} L ${xFor(0)} ${pad.top + plotH} Z`;
+    const activePoint = hoverIdx !== null && points[hoverIdx] ? points[hoverIdx] : points[points.length - 1];
 
     return (
       <div className="stack">
+        <div className="row-between">
+          <div className="row" style={{ gap: 10 }}>
+            <span className="small muted">NAV series (line/area · never OHLC)</span>
+            <span className="small tabular" style={{ fontWeight: 600 }}>
+              {formatShortDate(activePoint.timestamp)}: {formatInr(activePoint.nav)}
+            </span>
+          </div>
+          <div className="filter-pills">
+            {[
+              { label: "All", val: 0 },
+              { label: "3D", val: 3 },
+              { label: "2D", val: 2 },
+            ].map((opt) => (
+              <button
+                key={opt.label}
+                type="button"
+                className={`filter-pill ${rangeLimit === opt.val ? "active" : ""}`}
+                style={{ padding: "3px 10px", fontSize: 11.5 }}
+                onClick={() => {
+                  setRangeLimit(opt.val);
+                  setHoverIdx(null);
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="chart-frame">
           <svg
             viewBox={`0 0 ${width} ${height}`}
             className="chart-svg"
             role="img"
             aria-label={`NAV history chart for ${series.instrument_id}`}
+            onMouseLeave={() => setHoverIdx(null)}
           >
-            <line x1={pad.left} y1={pad.top} x2={pad.left} y2={pad.top + plotH} stroke="var(--border-strong)" />
-            <line
-              x1={pad.left}
-              y1={pad.top + plotH}
-              x2={width - pad.right}
-              y2={pad.top + plotH}
-              stroke="var(--border-strong)"
-            />
+            <defs>
+              <linearGradient id={`nav-grad-${series.instrument_id}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.01" />
+              </linearGradient>
+            </defs>
             {[min, min + span / 2, max].map((tick) => (
               <g key={tick}>
                 <line
@@ -55,22 +93,43 @@ export function AssetChart({ series }: { series: AssetSeries }) {
                   stroke="var(--border)"
                   strokeDasharray="3 3"
                 />
-                <text x={pad.left - 8} y={yFor(tick) + 4} textAnchor="end" fontSize="11" fill="var(--text-muted)">
+                <text x={pad.left - 10} y={yFor(tick) + 4} textAnchor="end" fontSize="11" fill="var(--text-muted)">
                   {tick.toFixed(2)}
                 </text>
               </g>
             ))}
-            <path d={linePath} fill="none" stroke="var(--accent)" strokeWidth="2.5" />
+            <line
+              x1={pad.left}
+              y1={pad.top + plotH}
+              x2={width - pad.right}
+              y2={pad.top + plotH}
+              stroke="var(--border-strong)"
+            />
+            <path d={areaPath} fill={`url(#nav-grad-${series.instrument_id})`} />
+            <path d={linePath} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" />
+            {hoverIdx !== null && points[hoverIdx] && (
+              <line
+                x1={xFor(hoverIdx)}
+                y1={pad.top}
+                x2={xFor(hoverIdx)}
+                y2={pad.top + plotH}
+                stroke="var(--border-strong)"
+                strokeDasharray="4 4"
+              />
+            )}
             {points.map((p, i) => (
-              <g key={p.timestamp}>
-                <circle cx={xFor(i)} cy={yFor(Number(p.nav))} r="4" fill="var(--accent)" />
-                <text
-                  x={xFor(i)}
-                  y={height - 12}
-                  textAnchor="middle"
-                  fontSize="11"
-                  fill="var(--text-muted)"
-                >
+              // biome-ignore lint/a11y/useSemanticElements: SVG chart datum supports hover/focus crosshair
+              <g
+                key={p.timestamp}
+                style={{ cursor: "crosshair" }}
+                onMouseEnter={() => setHoverIdx(i)}
+                onFocus={() => setHoverIdx(i)}
+                role="button"
+                tabIndex={0}
+                aria-label={`${formatTimestamp(p.timestamp)}: NAV ${formatInr(p.nav)}`}
+              >
+                <circle cx={xFor(i)} cy={yFor(Number(p.nav))} r={hoverIdx === i ? 6 : 4} fill="var(--accent)" stroke="var(--bg-surface)" strokeWidth="1.5" />
+                <text x={xFor(i)} y={height - 12} textAnchor="middle" fontSize="11" fill="var(--text-muted)">
                   {formatShortDate(p.timestamp)}
                 </text>
               </g>
@@ -101,7 +160,8 @@ export function AssetChart({ series }: { series: AssetSeries }) {
     );
   }
 
-  const candles = series.candles ?? [];
+  const allCandles = series.candles ?? [];
+  const candles = rangeLimit > 0 ? allCandles.slice(-rangeLimit) : allCandles;
   if (candles.length === 0) {
     return (
       <div className="banner banner-info">
@@ -116,27 +176,53 @@ export function AssetChart({ series }: { series: AssetSeries }) {
   const min = Math.min(...lows);
   const max = Math.max(...highs);
   const span = Math.max(max - min, 1);
+  const maxVol = Math.max(...candles.map((c) => Number(c.volume ?? 0)), 1);
   const stepX = plotW / Math.max(candles.length, 1);
   const xCenter = (i: number) => pad.left + stepX * i + stepX / 2;
   const yFor = (v: number) => pad.top + plotH - ((v - min) / span) * plotH;
+  const activeCandle = hoverIdx !== null && candles[hoverIdx] ? candles[hoverIdx] : candles[candles.length - 1];
 
   return (
     <div className="stack">
+      <div className="row-between">
+        <div className="row small tabular" style={{ gap: 10 }}>
+          <span style={{ fontWeight: 600 }}>{formatShortDate(activeCandle.timestamp)}</span>
+          <span>O: {formatInr(activeCandle.open)}</span>
+          <span>H: {formatInr(activeCandle.high)}</span>
+          <span>L: {formatInr(activeCandle.low)}</span>
+          <span>C: {formatInr(activeCandle.close)}</span>
+          <span className="muted">Vol: {activeCandle.volume ?? "—"}</span>
+        </div>
+        <div className="filter-pills">
+          {[
+            { label: "All", val: 0 },
+            { label: "3D", val: 3 },
+            { label: "2D", val: 2 },
+          ].map((opt) => (
+            <button
+              key={opt.label}
+              type="button"
+              className={`filter-pill ${rangeLimit === opt.val ? "active" : ""}`}
+              style={{ padding: "3px 10px", fontSize: 11.5 }}
+              onClick={() => {
+                setRangeLimit(opt.val);
+                setHoverIdx(null);
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="chart-frame">
         <svg
           viewBox={`0 0 ${width} ${height}`}
           className="chart-svg"
           role="img"
-          aria-label={`OHLC candlestick chart for ${series.instrument_id}`}
+          aria-label={`OHLC candlestick and volume chart for ${series.instrument_id}`}
+          onMouseLeave={() => setHoverIdx(null)}
         >
-          <line x1={pad.left} y1={pad.top} x2={pad.left} y2={pad.top + plotH} stroke="var(--border-strong)" />
-          <line
-            x1={pad.left}
-            y1={pad.top + plotH}
-            x2={width - pad.right}
-            y2={pad.top + plotH}
-            stroke="var(--border-strong)"
-          />
           {[min, min + span / 2, max].map((tick) => (
             <g key={tick}>
               <line
@@ -147,32 +233,86 @@ export function AssetChart({ series }: { series: AssetSeries }) {
                 stroke="var(--border)"
                 strokeDasharray="3 3"
               />
-              <text x={pad.left - 8} y={yFor(tick) + 4} textAnchor="end" fontSize="11" fill="var(--text-muted)">
+              <text x={pad.left - 10} y={yFor(tick) + 4} textAnchor="end" fontSize="11" fill="var(--text-muted)">
                 {tick.toFixed(2)}
               </text>
             </g>
           ))}
+          <line
+            x1={pad.left}
+            y1={pad.top + plotH}
+            x2={width - pad.right}
+            y2={pad.top + plotH}
+            stroke="var(--border-strong)"
+          />
+          <text x={pad.left - 10} y={volTop + volH / 2 + 4} textAnchor="end" fontSize="10" fill="var(--text-muted)">
+            VOL
+          </text>
+
           {candles.map((c, i) => {
             const open = Number(c.open);
             const close = Number(c.close);
             const high = Number(c.high);
             const low = Number(c.low);
+            const vol = Number(c.volume ?? 0);
             const up = close >= open;
             const color = up ? "var(--pos-fg)" : "var(--neg-fg)";
             const bodyTop = yFor(Math.max(open, close));
-            const bodyHeight = Math.max(Math.abs(yFor(open) - yFor(close)), 4);
+            const bodyHeight = Math.max(Math.abs(yFor(open) - yFor(close)), 5);
             const cx = xCenter(i);
+            const vH = (vol / maxVol) * volH;
             return (
-              <g key={c.timestamp}>
+              // biome-ignore lint/a11y/useSemanticElements: SVG candlestick supports hover/focus crosshair
+              <g
+                key={c.timestamp}
+                style={{ cursor: "crosshair" }}
+                onMouseEnter={() => setHoverIdx(i)}
+                onFocus={() => setHoverIdx(i)}
+                role="button"
+                tabIndex={0}
+                aria-label={`${formatShortDate(c.timestamp)} Open ${open}, High ${high}, Low ${low}, Close ${close}, Volume ${vol}`}
+              >
+                {hoverIdx === i && (
+                  <rect
+                    x={cx - stepX / 2 + 4}
+                    y={pad.top}
+                    width={stepX - 8}
+                    height={volTop + volH - pad.top}
+                    fill="var(--bg-subtle)"
+                    opacity="0.7"
+                    rx="4"
+                  />
+                )}
                 <line x1={cx} y1={yFor(high)} x2={cx} y2={yFor(low)} stroke={color} strokeWidth="2" />
-                <rect x={cx - 12} y={bodyTop} width="24" height={bodyHeight} fill={color} rx="2" />
-                <text x={cx} y={height - 12} textAnchor="middle" fontSize="11" fill="var(--text-muted)">
+                <rect
+                  x={cx - 13}
+                  y={bodyTop}
+                  width="26"
+                  height={bodyHeight}
+                  fill={up ? color : "var(--bg-surface)"}
+                  stroke={color}
+                  strokeWidth="2"
+                  rx="2"
+                />
+                <rect
+                  x={cx - 11}
+                  y={volTop + volH - vH}
+                  width="22"
+                  height={Math.max(vH, 2)}
+                  fill={color}
+                  opacity="0.32"
+                  rx="2"
+                />
+                <text x={cx} y={height - 10} textAnchor="middle" fontSize="11" fill="var(--text-muted)">
                   {formatShortDate(c.timestamp)}
                 </text>
               </g>
             );
           })}
         </svg>
+        <p className="small muted" style={{ marginTop: 6 }}>
+          Filled body = Close &ge; Open (up) · Hollow body = Close &lt; Open (down). Volume shown below.
+        </p>
       </div>
 
       <div className="table-wrap">

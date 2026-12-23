@@ -3,38 +3,26 @@
 - **Baseline Tag / SHA:** `g0-contract-v1` (`9e43a201b05dc63a892c67678582addb84ea55d3`)
 - **Applied Contract Version:** `1.0.0` (OpenAPI `1.0.0`)
 - **Branch / Worktree:** `lane/web` (`C:/Users/shrav/.codex/worktrees/stock-g0-web/stock-predictor`)
-- **Final Local Commit:** Recorded on `lane/web` after verification
+- **Local Demo URL:** `http://127.0.0.1:3001` (no backend required)
 
-## Route & Component Map
+## Summary of Work Completed
 
-| Route | Component / File | Purpose |
-|---|---|---|
-| `/` | `src/app/page.tsx`, `src/components/intake/IntakeForm.tsx` | Structured investment intake (INR capital, horizon, 5 asset categories, objective, risk, sector/exclusion constraints, free text) |
-| `/sessions/[sessionId]` | `src/app/(workspace)/sessions/[sessionId]/page.tsx` | Session follow-up chat composer & new revision run form |
-| `/sessions/[sessionId]/runs/[runId]` | `src/app/(workspace)/sessions/[sessionId]/runs/[runId]/page.tsx`, `src/components/research/RunReportView.tsx` | Run status banners (all 13 `RunStatus` states + `NO_ELIGIBLE`/`NO_EDGE`), stage pipeline, pause/resume/cancel commands, candidate disposition table, evidence drawer, allocation table, SSE event replay with `seq` dedup & gap detection, subagent unavailable notice |
-| `/assets/[assetId]` | `src/app/(workspace)/assets/[assetId]/page.tsx`, `src/components/charts/AssetChart.tsx` | Dedicated asset research workspace with SVG OHLC candle chart for equities/ETFs/commodity ETFs and NAV line chart for mutual funds/commodity funds (never candles for NAV), commodity vehicle notice, and report decision context |
-| `/portfolio` | `src/app/(workspace)/portfolio/page.tsx` | Manual external transaction ledger (`Idempotency-Key`, reversal support), golden `EQ-A` valuation (`INR 3,700` / `3,630` / `70`), graceful HTTP `503` notice for general accounting |
-| `/history` | `src/app/(workspace)/history/page.tsx` | Searchable saved sessions list |
-| `/settings` | `src/app/(workspace)/settings/page.tsx` | Local display preferences (theme, density) and read-only safety/fixture status indicators |
+Redesigned and verified the complete light-first **RupeeLens** Indian Investment Research web workspace with **zero new npm dependencies** and **zero modifications** to shared contracts (`contracts/`, `fixtures/`, `apps/web/src/api/generated/schema.ts`, `package.json`, or `package-lock.json`).
 
-Shared client helpers: `src/api/client-wrapper/{client,types,errors,sse}.ts`, `src/lib/format.ts`, `src/components/layout/AppShell.tsx`, `src/components/ui/Badge.tsx`.
+Key improvements:
+- **Standalone Deterministic Demo Mode (`src/lib/demo-fixtures.ts`, `src/lib/demo-adapter.ts`, `src/lib/workspace-context.tsx`)**: Works end-to-end with the FastAPI backend stopped, producing **0 console errors** and **0 page errors**, while preserving the typed `openapi-fetch` contract boundary for G2/G3 integration.
+- **Warm Editorial Light Design System (`src/app/globals.css`, `src/app/layout.tsx`, `src/components/ui/Icons.tsx`)**: Inter + JetBrains Mono via `next/font/google`, unified 1.75px stroke SVG icon set, accessible light palette with optional Dark mode & Compact table density in Settings.
+- **Home Hero & Supplied 3D Robot (`src/components/hero/HeroRobot.tsx`, `src/app/page.tsx`)**: Isolated client-side Spline viewer (`@splinetool/viewer@1.9.54` + owner-supplied `scene.splinecode`) inside a studio obsidian frame with duplicate-script guard, manual toggle, `prefers-reduced-motion` detection, and lightweight inline SVG fallback when offline or blocked.
+- **Structured Intake, Chat, Run Report, Shortlist & Replay (`IntakeForm.tsx`, `sessions/[sessionId]/page.tsx`, `RunReportView.tsx`)**: Fixture presets, validation, follow-up composer with citation chips, interactive RunStatus preview across all 13 states + `NO_ELIGIBLE`/`NO_EDGE`, Pause/Resume/Cancel demo transitions, candidate filter/search table, verbatim allocation (`EQ-A × 4`, `EQ-D × 1`, `INR 180.00` cash left), Evidence Digest Inspector, synthetic subagent preview (`CR-WEB-02`), and live SSE dedup/gap-recovery demo.
+- **Asset Explorer & Interactive Charts (`AssetChart.tsx`, `assets/[assetId]/page.tsx`)**: TradingView-inspired watchlist split layout over the 9 canonical G0 instruments; OHLC candlesticks with volume bars, hover/focus crosshair & filled/hollow a11y styling for equities/ETFs; NAV area/line chart (never candles) for mutual funds & commodity FoFs; commodity vehicle vs benchmark separation notice.
+- **Portfolio, History & Settings**: Golden `EQ-A` valuation (`INR 3,700.00` / `3,630.00` / `70.00`), manual transaction recording form with reset, searchable session history, and grouped vertical settings panel (`Display`, `Data & Demo Mode`, `Methodology`, `Safety & Rights`).
 
-No extra runtime libraries were added; `package.json`, `package-lock.json`, and `src/api/generated/schema.ts` remain untouched.
+## Quick Start (Standalone Demo)
 
-## Acceptance Coverage
+```powershell
+cd "C:\Users\shrav\.codex\worktrees\stock-g0-web\stock-predictor\apps\web"
+npm run build
+npx next start --hostname 127.0.0.1 --port 3001
+```
 
-| ID | Status | Notes |
-|---|---|---|
-| WEB-01 | PASS | Structured intake validates INR capital, horizon, and asset category; submits via generated client with `Idempotency-Key` |
-| WEB-02 | PASS | Renders persisted run stage/status/candidates/allocation; navigation persists; subagent cards show typed G0 unavailable state |
-| WEB-03 | PASS | `src/api/client-wrapper/sse.ts` tested (`scripts/sse-replay.test.mjs`) for `seq` deduplication, gap detection, and `Last-Event-ID` streaming |
-| WEB-04 | PASS | All 13 `RunStatus` states and `NO_ELIGIBLE`/`NO_EDGE` outcomes mapped cleanly with explicit labels and descriptions |
-| WEB-05 | PASS | Displays backend candidate statuses, reason codes, residual cash (`INR 180.00`), and evidence refs verbatim (zero browser financial math) |
-| WEB-06 | PASS | OHLC candles for equities/ETFs, NAV line chart for `MF-A`/`GOLD-F`, commodity vehicle/reference distinction, keyboard-accessible tables |
-| WEB-07 | PASS | Asset workspace reads `?runId=` to restore report decision context alongside price/NAV series |
-| WEB-08 | PASS | Portfolio page defaults to golden `EQ-A` entry and surfaces backend `INR 3,700` / `3,630` / `70` or HTTP `503` cleanly |
-| WEB-09 | PASS (with note) | `typecheck`, `lint` (0 errors), unit tests (3/3), and `next build` pass. `npm run check:api` differs only due to Windows CRLF checkout (see `CONTRACT-REQUESTS.md` CR-WEB-01) |
-| WEB-10 | BLOCKED (external Chrome) | All 8 routes built and returned HTTP `200` on live SSR smoke (`127.0.0.1:3001`). Interactive browser screenshots require Chrome remote debugging (`chrome://inspect/#remote-debugging`). |
-
-## Contract Requests & Limits
-See [CONTRACT-REQUESTS.md](CONTRACT-REQUESTS.md) for CR-WEB-01 (`.gitattributes` LF), CR-WEB-02 (subagent cards API), and CR-WEB-03 (general portfolio valuation).
+Open `http://127.0.0.1:3001`. Switch to **Auto-detect API** in Settings when running the local FastAPI backend on `127.0.0.1:8000`.

@@ -3,12 +3,9 @@
 import { useParams } from "next/navigation";
 import { RunReportView } from "@/components/research/RunReportView";
 
-export default function RunPage() {
+export default function RunReportPage() {
   const params = useParams<{ sessionId: string; runId: string }>();
-  return (
-    <RunReportView
-      sessionId={decodeURIComponent(params.sessionId)}
-      runId={decodeURIComponent(params.runId)}
-    />
-  );
+  const sessionId = decodeURIComponent(params.sessionId);
+  const runId = decodeURIComponent(params.runId);
+  return <RunReportView sessionId={sessionId} runId={runId} />;
 }

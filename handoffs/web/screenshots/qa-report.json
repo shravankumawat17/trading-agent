@@ -1,0 +1,55 @@
+{
+  "console_errors": [],
+  "page_errors": [],
+  "overflow_checks": {
+    "home-1440": true,
+    "run-report-1440": true,
+    "asset-eq-a-1440": true,
+    "session-chat-1440": true,
+    "portfolio-1440": true,
+    "history-1440": true,
+    "settings-1440": true,
+    "home-1024": true,
+    "home-390": true,
+    "run-report-390": true
+  },
+  "assertions": {
+    "home_demo_badge": true,
+    "intake_validation": true,
+    "golden_candidates_and_cash": true,
+    "evidence_inspector": true,
+    "sse_dedup_ui": true,
+    "sse_gap_detected": true,
+    "sse_gap_reconciled": true,
+    "run_pause_demo": true,
+    "asset_eq_a_candles": true,
+    "asset_mf_a_nav_only": true,
+    "asset_gold_f_separation": true,
+    "chat_followup": true,
+    "portfolio_golden_values": true,
+    "robot_offline_reduced_motion_fallback": true
+  },
+  "external_requests": [
+    "https://unpkg.com/@splinetool/viewer@1.9.54/build/spline-viewer.js",
+    "https://prod.spline.design/kZDDjO5HuC9GJUM2/scene.splinecode",
+    "https://unpkg.com/@splinetool/viewer@1.9.54/build/spline-viewer.js",
+    "https://prod.spline.design/kZDDjO5HuC9GJUM2/scene.splinecode",
+    "https://unpkg.com/@splinetool/viewer@1.9.54/build/process.js",
+    "https://unpkg.com/@splinetool/modelling-wasm@1.9.54/build/process.wasm"
+  ],
+  "screenshots": [
+    "01-home-desktop-1440.png",
+    "02-run-report-1440.png",
+    "03-run-report-evidence-1440.png",
+    "04-asset-eq-a-1440.png",
+    "05-asset-mf-a-1440.png",
+    "06-asset-gold-f-1440.png",
+    "07-session-chat-1440.png",
+    "08-portfolio-1440.png",
+    "09-history-1440.png",
+    "10-settings-1440.png",
+    "11-home-tablet-1024.png",
+    "12-home-mobile-390.png",
+    "13-run-report-mobile-390.png"
+  ]
+}

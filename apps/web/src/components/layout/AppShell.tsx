@@ -2,34 +2,38 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import { createApiClient } from "@/api/client-wrapper/client";
-import type { Session } from "@/api/client-wrapper/types";
+import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
+import {
+  IconBriefcase,
+  IconChart,
+  IconCompass,
+  IconHistory,
+  IconMenu,
+  IconMessage,
+  IconPlus,
+  IconSettings,
+  IconX,
+} from "@/components/ui/Icons";
+import { useWorkspace } from "@/lib/workspace-context";
+
+function routeTitle(pathname: string): string {
+  if (pathname === "/") return "New Research";
+  if (pathname.startsWith("/portfolio")) return "Portfolio";
+  if (pathname.startsWith("/assets")) return "Asset Explorer";
+  if (pathname.startsWith("/history")) return "Session History";
+  if (pathname.startsWith("/settings")) return "Settings & Methodology";
+  if (pathname.includes("/runs/")) return "Research Run Report";
+  if (pathname.startsWith("/sessions/")) return "Research Session";
+  return "Workspace";
+}
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [navOpen, setNavOpen] = useState(false);
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [backendStatus, setBackendStatus] = useState<"checking" | "ok" | "offline">("checking");
-
-  const loadSessions = useCallback(async () => {
-    try {
-      const client = createApiClient();
-      const res = await client.GET("/api/v1/sessions");
-      if (res.data) {
-        setSessions(res.data.items);
-        setBackendStatus("ok");
-      } else {
-        setBackendStatus("offline");
-      }
-    } catch {
-      setBackendStatus("offline");
-    }
-  }, []);
+  const { mode, sessions } = useWorkspace();
 
   useEffect(() => {
-    loadSessions();
     const theme = window.localStorage.getItem("ira-theme");
     if (theme === "light" || theme === "dark") {
       document.documentElement.setAttribute("data-theme", theme);
@@ -38,7 +42,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (density === "compact" || density === "comfortable") {
       document.documentElement.setAttribute("data-density", density);
     }
-  }, [loadSessions]);
+  }, []);
 
   const closeNav = () => setNavOpen(false);
 
@@ -48,41 +52,70 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         Skip to main content
       </a>
 
+      <div
+        className={`sidebar-backdrop ${navOpen ? "open" : ""}`}
+        aria-hidden="true"
+        onClick={closeNav}
+      />
+
       <aside className={`sidebar ${navOpen ? "open" : ""}`} aria-label="Workspace navigation">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            IR
-          </div>
-          <div>
-            <div className="brand-title">Investment Research</div>
-            <div className="brand-sub">Private INR workspace</div>
-          </div>
+        <div className="row-between" style={{ paddingRight: 4 }}>
+          <Link href="/" onClick={closeNav} className="brand">
+            <div className="brand-mark" aria-hidden="true">
+              RL
+            </div>
+            <div>
+              <div className="brand-title">RupeeLens</div>
+              <div className="brand-sub">Indian Research Agent</div>
+            </div>
+          </Link>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost mobile-menu-btn"
+            onClick={closeNav}
+            aria-label="Close navigation menu"
+          >
+            <IconX size={16} />
+          </button>
         </div>
+
+        <Link href="/" onClick={closeNav} className="new-research-btn">
+          <IconPlus size={15} />
+          <span>New Research</span>
+        </Link>
 
         <nav className="nav-section" aria-label="Primary">
           <div className="nav-label">Workspace</div>
-          <Link href="/" onClick={closeNav} className={`nav-link ${pathname === "/" ? "active" : ""}`}>
-            <span>New Research</span>
+          <Link
+            href="/assets/EQ-A"
+            onClick={closeNav}
+            className={`nav-link ${pathname.startsWith("/assets") ? "active" : ""}`}
+          >
+            <IconCompass size={16} />
+            <span>Asset Explorer</span>
           </Link>
           <Link
             href="/portfolio"
             onClick={closeNav}
             className={`nav-link ${pathname.startsWith("/portfolio") ? "active" : ""}`}
           >
+            <IconBriefcase size={16} />
             <span>Portfolio</span>
           </Link>
           <Link
-            href="/assets/EQ-A"
+            href="/sessions/00000000-0000-0000-0000-000000000001/runs/00000000-0000-0000-0000-000000000002"
             onClick={closeNav}
-            className={`nav-link ${pathname.startsWith("/assets") ? "active" : ""}`}
+            className={`nav-link ${pathname.includes("/runs/") ? "active" : ""}`}
           >
-            <span>Asset Explorer</span>
+            <IconChart size={16} />
+            <span>Golden Report</span>
           </Link>
           <Link
             href="/history"
             onClick={closeNav}
             className={`nav-link ${pathname.startsWith("/history") ? "active" : ""}`}
           >
+            <IconHistory size={16} />
             <span>History</span>
           </Link>
           <Link
@@ -90,22 +123,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onClick={closeNav}
             className={`nav-link ${pathname.startsWith("/settings") ? "active" : ""}`}
           >
+            <IconSettings size={16} />
             <span>Settings</span>
           </Link>
         </nav>
 
         <div className="nav-section">
-          <div className="nav-label">Saved Sessions</div>
+          <div className="nav-label">Recent Sessions</div>
           {sessions.length === 0 ? (
             <p className="muted small" style={{ padding: "4px 10px" }}>
-              {backendStatus === "offline" ? "Backend unreachable" : "No saved sessions yet"}
+              No saved sessions yet
             </p>
           ) : (
-            sessions.slice(0, 12).map((s) => {
+            sessions.slice(0, 10).map((s) => {
               const href = `/sessions/${encodeURIComponent(s.id)}`;
               const active = pathname === href || pathname.startsWith(`${href}/`);
               return (
                 <Link key={s.id} href={href} onClick={closeNav} className={`nav-link ${active ? "active" : ""}`}>
+                  <IconMessage size={14} style={{ flexShrink: 0, opacity: 0.7 }} />
                   <span className="nav-session-title">{s.title}</span>
                 </Link>
               );
@@ -114,8 +149,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <div className="sidebar-footer">
-          <strong>Development Fixture Mode</strong>
-          <div>All prices, reports, and valuations are synthetic. No live market data or order execution.</div>
+          <strong>{mode === "live" ? "Fixture API Mode" : "Demo / Synthetic Data"}</strong>
+          <span>
+            {mode === "live"
+              ? "Connected to local loopback API. Synthetic fixtures only."
+              : "Backend disconnected. Using deterministic G0 synthetic fixtures locally. No live quotes or orders."}
+          </span>
         </div>
       </aside>
 
@@ -129,20 +168,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               aria-expanded={navOpen}
               aria-label="Toggle navigation menu"
             >
-              {navOpen ? "Close" : "Menu"}
+              {navOpen ? <IconX size={16} /> : <IconMenu size={16} />}
             </button>
-            <span className="small muted">Contract v1.0.0 · Loopback</span>
+            <span className="topbar-breadcrumb">{routeTitle(pathname)}</span>
           </div>
           <div className="row">
             <Badge
-              label={
-                backendStatus === "ok"
-                  ? "Fixture API connected"
-                  : backendStatus === "offline"
-                    ? "Backend offline"
-                    : "Connecting..."
-              }
-              tone={backendStatus === "ok" ? "warning" : backendStatus === "offline" ? "negative" : "neutral"}
+              label={mode === "live" ? "Fixture API · Synthetic" : "Demo · Synthetic Data"}
+              tone={mode === "live" ? "info" : "warning"}
             />
           </div>
         </header>

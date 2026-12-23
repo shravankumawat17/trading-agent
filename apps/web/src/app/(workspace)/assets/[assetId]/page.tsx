@@ -2,163 +2,423 @@
 
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createApiClient } from "@/api/client-wrapper/client";
 import { parseApiError } from "@/api/client-wrapper/errors";
-import type { AssetSeries, ResearchReport } from "@/api/client-wrapper/types";
+import type { AssetSeries, AssetType, CandidateDecision } from "@/api/client-wrapper/types";
 import { AssetChart } from "@/components/charts/AssetChart";
 import { Badge } from "@/components/ui/Badge";
-import { candidateStatusMeta, formatInr, formatTimestamp, isCommodityAsset, isFundAsset } from "@/lib/format";
+import { demoAdapter } from "@/lib/demo-adapter";
+import { DEMO_EVIDENCE, DEMO_INSTRUMENTS } from "@/lib/demo-fixtures";
+import {
+  ASSET_TYPE_LABELS,
+  candidateStatusMeta,
+  formatInr,
+  formatTimestamp,
+  isCommodityAsset,
+  isFundAsset,
+} from "@/lib/format";
+import { useWorkspace } from "@/lib/workspace-context";
 
-const FIXTURE_ASSETS = ["EQ-A", "EQ-B", "EQ-C", "EQ-D", "EQ-E", "ETF-A", "MF-A", "GOLD-A", "GOLD-F"];
+type TabId = "overview" | "metrics" | "peers" | "evidence";
 
-function AssetWorkspaceContent() {
+export default function AssetWorkspacePage() {
   const params = useParams<{ assetId: string }>();
   const searchParams = useSearchParams();
   const assetId = decodeURIComponent(params.assetId);
   const runId = searchParams.get("runId");
+  const { mode } = useWorkspace();
 
   const [series, setSeries] = useState<AssetSeries | null>(null);
-  const [report, setReport] = useState<ResearchReport | null>(null);
+  const [decision, setDecision] = useState<CandidateDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<TabId>("overview");
+  const [universeFilter, setUniverseFilter] = useState<"all" | AssetType>("all");
 
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      setError(null);
-      setSeries(null);
-      setReport(null);
-      const client = createApiClient();
-      const seriesRes = await client.GET("/api/v1/assets/{asset_id}/series", {
+  const meta = useMemo(
+    () => DEMO_INSTRUMENTS.find((i) => i.instrument_id === assetId) ?? null,
+    [assetId],
+  );
+
+  const filteredUniverse = useMemo(
+    () =>
+      universeFilter === "all"
+        ? DEMO_INSTRUMENTS
+        : DEMO_INSTRUMENTS.filter((i) => i.asset_type === universeFilter),
+    [universeFilter],
+  );
+
+  const loadAsset = useCallback(async () => {
+    setError(null);
+    if (mode === "demo") {
+      const s = demoAdapter.getSeries(assetId);
+      setSeries(s);
+      if (runId) {
+        const rep = demoAdapter.getReport(runId, 1);
+        setDecision(rep?.candidates.find((c) => c.instrument_id === assetId) ?? null);
+      } else {
+        setDecision(null);
+      }
+      return;
+    }
+
+    const client = createApiClient();
+    try {
+      const res = await client.GET("/api/v1/assets/{asset_id}/series", {
         params: { path: { asset_id: assetId } },
       });
-      if (!active) return;
-      if (seriesRes.data) {
-        setSeries(seriesRes.data);
-      } else {
-        const parsed = parseApiError(seriesRes.error, seriesRes.response?.status ?? 0);
+      if (!res.data) {
+        const parsed = parseApiError(res.error, res.response.status);
         setError(`${parsed.code}: ${parsed.message}`);
+        return;
       }
+      setSeries(res.data);
 
       if (runId) {
         const repRes = await client.GET("/api/v1/assets/{asset_id}/reports", {
           params: { path: { asset_id: assetId }, query: { runId } },
         });
-        if (active && repRes.data) {
-          setReport(repRes.data);
+        if (repRes.data?.candidates?.length) {
+          setDecision(repRes.data.candidates.find((c) => c.instrument_id === assetId) ?? repRes.data.candidates[0]);
         }
       }
-    };
-    load();
-    return () => {
-      active = false;
-    };
-  }, [assetId, runId]);
+    } catch (err) {
+      const parsed = parseApiError(err, 0);
+      setError(`${parsed.code}: ${parsed.message}`);
+    }
+  }, [assetId, mode, runId]);
 
-  const decision = report?.candidates.find((c) => c.instrument_id === assetId);
-  const commodity = isCommodityAsset(assetId);
-  const fund = isFundAsset(assetId);
+  useEffect(() => {
+    loadAsset();
+  }, [loadAsset]);
+
+  const evidence = DEMO_EVIDENCE[`evidence-${assetId}`];
+  const decisionMeta = decision ? candidateStatusMeta(decision.status) : null;
+  const peers = useMemo(
+    () => DEMO_INSTRUMENTS.filter((i) => meta && i.asset_type === meta.asset_type && i.instrument_id !== assetId),
+    [assetId, meta],
+  );
 
   return (
-    <div className="stack">
+    <div className="stack-lg">
       <div className="row-between">
         <div>
-          <p className="small muted">Asset Research Workspace</p>
-          <h1 className="mono">{assetId}</h1>
+          <h1>{assetId}</h1>
+          <p className="small muted">
+            {meta ? `${ASSET_TYPE_LABELS[meta.asset_type]} · ${meta.sector}` : "Synthetic instrument"} ·{" "}
+            {series ? `As of ${formatTimestamp(series.as_of)}` : "Loading series…"}
+          </p>
         </div>
         <div className="row">
-          <Badge label={fund ? "NAV Series" : "OHLC Series"} tone="info" />
-          {commodity && <Badge label="Commodity Vehicle" tone="warning" />}
-          {series?.synthetic && <Badge label="Synthetic Fixture" tone="warning" />}
+          {meta && (
+            <span className="tabular" style={{ fontSize: 22, fontWeight: 700 }}>
+              {formatInr(meta.latest_price_inr)}
+            </span>
+          )}
+          {meta && (
+            <Badge
+              label={
+                meta.change_dir === "up"
+                  ? `▲ ${meta.change_label}`
+                  : meta.change_dir === "down"
+                    ? `▼ ${meta.change_label}`
+                    : meta.change_label
+              }
+              tone={meta.status === "stale" ? "warning" : meta.change_dir === "up" ? "positive" : meta.change_dir === "down" ? "negative" : "neutral"}
+            />
+          )}
+          {runId && (
+            <Link
+              href={`/sessions/00000000-0000-0000-0000-000000000001/runs/${encodeURIComponent(runId)}`}
+              className="btn btn-sm"
+            >
+              Back to Report
+            </Link>
+          )}
         </div>
       </div>
 
-      <nav className="row" aria-label="Switch synthetic instrument">
-        {FIXTURE_ASSETS.map((id) => (
-          <Link
-            key={id}
-            href={`/assets/${encodeURIComponent(id)}${runId ? `?runId=${encodeURIComponent(runId)}` : ""}`}
-            className={`btn btn-sm ${id === assetId ? "btn-primary" : ""}`}
+      <div className="filter-pills" role="tablist" aria-label="Filter fixture universe by asset family">
+        {(
+          [
+            ["all", `All fixture instruments (${DEMO_INSTRUMENTS.length})`],
+            ["equity", "Equities"],
+            ["etf", "ETFs"],
+            ["open_end_fund", "Mutual Funds"],
+            ["commodity_etf", "Commodity ETF"],
+            ["commodity_fund", "Commodity FoF"],
+          ] as Array<["all" | AssetType, string]>
+        ).map(([val, label]) => (
+          <button
+            key={val}
+            type="button"
+            role="tab"
+            aria-selected={universeFilter === val}
+            className={`filter-pill ${universeFilter === val ? "active" : ""}`}
+            onClick={() => setUniverseFilter(val)}
           >
-            {id}
-          </Link>
+            {label}
+          </button>
         ))}
-      </nav>
+      </div>
 
-      {commodity && (
-        <div className="banner banner-info">
-          <strong>Commodity exposure vehicle</strong>
-          <span>
-            Underlying commodity spot/reference prices are research inputs; {assetId} is the investable fund/ETF
-            vehicle. Separate reference price from vehicle market price/NAV.
-          </span>
+      <div className="explorer-split">
+        <div className="stack-lg">
+          {isCommodityAsset(assetId) && (
+            <div className="banner banner-info">
+              <strong>Commodity exposure vehicle vs benchmark</strong>
+              <span>
+                {meta?.vehicle_note ??
+                  "Investable vehicle is this INR ETF/Fund. Underlying commodity benchmark/spot series is a separate research input."}
+              </span>
+            </div>
+          )}
+
+          {isFundAsset(assetId) && !isCommodityAsset(assetId) && (
+            <div className="banner banner-info">
+              <strong>Mutual Fund NAV semantics</strong>
+              <span>
+                Displays published NAV line history only (never OHLC candles). Future applicable allotment NAV is
+                uncertain until order processing.
+              </span>
+            </div>
+          )}
+
+          {decision && decisionMeta && (
+            <div className="card card-tight row-between">
+              <div className="row" style={{ gap: 10 }}>
+                <Badge label={`Report decision: ${decisionMeta.label}`} tone={decisionMeta.tone} />
+                <span className="mono small">{decision.reason_code}</span>
+              </div>
+              <span className="small muted">Stage: {decision.stage}</span>
+            </div>
+          )}
+
+          <div className="tabs-bar" role="tablist" aria-label="Instrument research sections">
+            {(
+              [
+                ["overview", "Price / NAV Chart"],
+                ["metrics", "Metrics & Thesis"],
+                ["peers", `Peer Comparison (${peers.length})`],
+                ["evidence", "Evidence & Rights"],
+              ] as Array<[TabId, string]>
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === id}
+                className={`tab-btn ${activeTab === id ? "active" : ""}`}
+                onClick={() => setActiveTab(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {activeTab === "overview" && (
+            <section className="card stack">
+              {error ? (
+                <div className="banner banner-negative" role="alert">
+                  <strong>Unable to load series</strong>
+                  <span>{error}</span>
+                </div>
+              ) : series ? (
+                <AssetChart series={series} />
+              ) : (
+                <div className="banner banner-info">
+                  <strong>No series returned for {assetId}</strong>
+                  <span>Try selecting one of the 9 canonical fixture instruments on the right.</span>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === "metrics" && meta && (
+            <div className="stack-lg">
+              <section className="card stack">
+                <h2>Instrument Metrics</h2>
+                <div className="grid-3">
+                  {meta.metrics.map((m) => (
+                    <div key={m.label} className="kpi">
+                      <span className="kpi-label">{m.label}</span>
+                      <span className="kpi-value" style={{ fontSize: 16 }}>
+                        {m.value}
+                      </span>
+                      {m.hint && <span className="small muted">{m.hint}</span>}
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="card stack">
+                <h2>Research Thesis &amp; Invalidation</h2>
+                <p>{meta.thesis}</p>
+                <div className="grid-2" style={{ marginTop: 6 }}>
+                  <div className="stack" style={{ gap: 6 }}>
+                    <h3>Key Risks</h3>
+                    <ul style={{ margin: 0, paddingLeft: 18 }} className="small muted">
+                      {meta.risks.map((r) => (
+                        <li key={r}>{r}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="stack" style={{ gap: 6 }}>
+                    <h3>Catalysts &amp; Data Milestones</h3>
+                    <ul style={{ margin: 0, paddingLeft: 18 }} className="small muted">
+                      {meta.catalysts.map((c) => (
+                        <li key={c}>{c}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+                <div className="banner banner-warning" style={{ marginTop: 4 }}>
+                  <strong>Invalidation point</strong>
+                  <span>{meta.invalidation}</span>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {activeTab === "peers" && (
+            <section className="card stack">
+              <h2>Same-category fixture peers</h2>
+              {peers.length === 0 ? (
+                <p className="muted small">
+                  No other fixture instruments share this asset category in G0 baseline.
+                </p>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Instrument</th>
+                        <th>Status</th>
+                        <th className="num">Quote / NAV</th>
+                        <th>Freshness</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {peers.map((p) => (
+                        <tr key={p.instrument_id}>
+                          <td>
+                            <Link
+                              href={`/assets/${encodeURIComponent(p.instrument_id)}${runId ? `?runId=${encodeURIComponent(runId)}` : ""}`}
+                              style={{ fontWeight: 600 }}
+                            >
+                              {p.instrument_id}
+                            </Link>
+                          </td>
+                          <td>
+                            <Badge
+                              label={p.active ? "Active" : "Inactive"}
+                              tone={p.active ? "positive" : "negative"}
+                            />
+                          </td>
+                          <td className="num">{formatInr(p.latest_price_inr)}</td>
+                          <td>
+                            <Badge
+                              label={p.status === "ok" ? "Fresh" : "Stale"}
+                              tone={p.status === "ok" ? "neutral" : "warning"}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeTab === "evidence" && (
+            <section className="card stack">
+              <h2>Provenance &amp; Usage Rights</h2>
+              {!evidence ? (
+                <p className="muted small">No evidence record bundled for {assetId}.</p>
+              ) : (
+                <div className="stack" style={{ gap: 6, fontSize: 13 }}>
+                  <div>
+                    <strong>Evidence ID:</strong> <span className="mono">{evidence.evidence_id}</span>
+                  </div>
+                  <div>
+                    <strong>Artifact ID:</strong> <span className="mono">{evidence.artifact_id}</span>
+                  </div>
+                  <div>
+                    <strong>Locator:</strong> {evidence.locator}
+                  </div>
+                  <div>
+                    <strong>SHA-256 Digest:</strong>{" "}
+                    <span className="mono" style={{ wordBreak: "break-all" }}>
+                      {evidence.digest}
+                    </span>
+                  </div>
+                  <div>
+                    <strong>Retrieved:</strong> {formatTimestamp(evidence.retrieved_at)}
+                  </div>
+                  <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                    <Badge label={`local_storage: ${evidence.rights.local_storage}`} tone="neutral" />
+                    <Badge label={`local_model: ${evidence.rights.local_model}`} tone="neutral" />
+                    <Badge label={`hosted_model: ${evidence.rights.hosted_model}`} tone="neutral" />
+                    <Badge label={`export: ${evidence.rights.export}`} tone="neutral" />
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
         </div>
-      )}
 
-      {fund && (
-        <div className="banner banner-info">
-          <strong>Open-ended / FoF NAV presentation</strong>
-          <span>Mutual fund and commodity fund series display dated NAV points only — never fabricated OHLC candles.</span>
-        </div>
-      )}
-
-      {error && (
-        <div className="banner banner-negative" role="alert">
-          <strong>Could not load asset series</strong>
-          <span>{error}</span>
-        </div>
-      )}
-
-      <section className="card stack" aria-labelledby="chart-heading">
-        <div className="row-between">
-          <h2 id="chart-heading">{series?.series_type === "nav" ? "Historical NAV" : "Historical OHLC"}</h2>
-          <span className="small muted">
-            As of: {series ? formatTimestamp(series.as_of) : "—"} · Source: synthetic fixture
-          </span>
-        </div>
-        {series ? <AssetChart series={series} /> : <p className="muted">Loading series...</p>}
-      </section>
-
-      {decision && report && (
-        <section className="card stack" aria-labelledby="decision-heading">
+        <aside className="card card-tight stack" aria-label="Fixture universe watchlist">
           <div className="row-between">
-            <h2 id="decision-heading">Report Decision Context</h2>
-            <Badge label={candidateStatusMeta(decision.status).label} tone={candidateStatusMeta(decision.status).tone} />
+            <h2 style={{ fontSize: 14 }}>Fixture Watchlist</h2>
+            <Badge label="Synthetic (9)" tone="neutral" />
           </div>
-          <div className="grid-4">
-            <div className="kpi">
-              <span className="kpi-label">Stage</span>
-              <span className="kpi-value" style={{ fontSize: 15 }}>
-                {decision.stage}
-              </span>
-            </div>
-            <div className="kpi">
-              <span className="kpi-label">Reason Code</span>
-              <span className="kpi-value mono" style={{ fontSize: 13 }}>
-                {decision.reason_code}
-              </span>
-            </div>
-            <div className="kpi">
-              <span className="kpi-label">Snapshot Price / NAV</span>
-              <span className="kpi-value">{formatInr(decision.price_inr)}</span>
-            </div>
-            <div className="kpi">
-              <span className="kpi-label">Report Outcome</span>
-              <span className="kpi-value" style={{ fontSize: 15 }}>
-                {report.outcome}
-              </span>
-            </div>
+          <p className="small muted">
+            Canonical G0 synthetic universe only — does not claim live exchange listings.
+          </p>
+          <div className="stack" style={{ gap: 4 }}>
+            {filteredUniverse.map((inst) => {
+              const active = inst.instrument_id === assetId;
+              const href = `/assets/${encodeURIComponent(inst.instrument_id)}${runId ? `?runId=${encodeURIComponent(runId)}` : ""}`;
+              return (
+                <Link
+                  key={inst.instrument_id}
+                  href={href}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "8px 10px",
+                    borderRadius: "var(--radius-sm)",
+                    background: active ? "var(--accent-soft)" : "transparent",
+                    color: active ? "var(--accent)" : "var(--text-primary)",
+                    border: active ? "1px solid var(--accent)" : "1px solid transparent",
+                    textDecoration: "none",
+                  }}
+                >
+                  <div className="stack" style={{ gap: 1 }}>
+                    <strong style={{ fontSize: 13 }}>{inst.instrument_id}</strong>
+                    <span className="small muted" style={{ fontSize: 11 }}>
+                      {ASSET_TYPE_LABELS[inst.asset_type]}
+                    </span>
+                  </div>
+                  <div className="stack" style={{ gap: 1, alignItems: "flex-end" }}>
+                    <span className="tabular" style={{ fontSize: 13, fontWeight: 600 }}>
+                      {formatInr(inst.latest_price_inr)}
+                    </span>
+                    <span
+                      className={inst.change_dir === "up" ? "text-pos" : inst.change_dir === "down" ? "text-neg" : "muted"}
+                      style={{ fontSize: 11 }}
+                    >
+                      {inst.change_label}
+                    </span>
+                  </div>
+                </Link>
+              );
+            })}
           </div>
-        </section>
-      )}
+        </aside>
+      </div>
     </div>
-  );
-}
-
-export default function AssetWorkspacePage() {
-  return (
-    <Suspense fallback={<div className="card"><p className="muted">Loading asset workspace...</p></div>}>
-      <AssetWorkspaceContent />
-    </Suspense>
   );
 }

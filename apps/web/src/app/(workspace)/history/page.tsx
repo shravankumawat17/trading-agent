@@ -1,107 +1,90 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { createApiClient } from "@/api/client-wrapper/client";
-import { parseApiError } from "@/api/client-wrapper/errors";
-import type { Session } from "@/api/client-wrapper/types";
+import { useMemo, useState } from "react";
+import { Badge } from "@/components/ui/Badge";
+import { IconChevronRight, IconPlus, IconSearch } from "@/components/ui/Icons";
 import { formatTimestamp } from "@/lib/format";
+import { useWorkspace } from "@/lib/workspace-context";
 
 export default function HistoryPage() {
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [filter, setFilter] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { sessions, mode } = useWorkspace();
+  const [query, setQuery] = useState("");
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const client = createApiClient();
-        const res = await client.GET("/api/v1/sessions");
-        if (res.data) {
-          setSessions(res.data.items);
-        } else {
-          const parsed = parseApiError(res.error, res.response?.status ?? 0);
-          setError(`${parsed.code}: ${parsed.message}`);
-        }
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
-  }, []);
-
-  const filtered = sessions.filter((s) => s.title.toLowerCase().includes(filter.trim().toLowerCase()));
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return sessions;
+    return sessions.filter((s) => s.title.toLowerCase().includes(q) || s.id.toLowerCase().includes(q));
+  }, [sessions, query]);
 
   return (
-    <div className="stack">
+    <div className="content-narrow stack-lg">
       <div className="row-between">
         <div>
           <h1>Session History</h1>
-          <p className="muted">Browse saved research sessions returned by the backend API.</p>
+          <p className="small muted">Search saved research sessions and resume conversations or reports.</p>
         </div>
         <Link href="/" className="btn btn-primary btn-sm">
-          New Research
+          <IconPlus size={14} />
+          <span>New Research</span>
         </Link>
       </div>
 
-      {error && (
-        <div className="banner banner-negative" role="alert">
-          <span>{error}</span>
-        </div>
-      )}
-
-      <div className="card stack">
-        <div className="field">
-          <label htmlFor="history-filter">Filter sessions by title</label>
-          <input
-            id="history-filter"
-            className="input"
-            placeholder="Search sessions..."
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
-        </div>
-        <div className="table-wrap">
-          <table>
-            <caption className="sr-only">Saved research sessions</caption>
-            <thead>
-              <tr>
-                <th>Title</th>
-                <th>Session ID</th>
-                <th>Created (IST)</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={4} className="muted">
-                    Loading sessions...
-                  </td>
-                </tr>
-              ) : filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="muted">
-                    No sessions match.
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((s) => (
-                  <tr key={s.id}>
-                    <td>{s.title}</td>
-                    <td className="mono small">{s.id.slice(0, 8)}</td>
-                    <td>{formatTimestamp(s.created_at)}</td>
-                    <td>
-                      <Link href={`/sessions/${encodeURIComponent(s.id)}`}>Open</Link>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+      <div style={{ position: "relative" }}>
+        <IconSearch
+          size={15}
+          style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }}
+        />
+        <input
+          type="search"
+          className="input"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search sessions by title or ID…"
+          aria-label="Search saved sessions"
+          style={{ paddingLeft: 36 }}
+        />
       </div>
+
+      <section className="card stack" aria-label="Saved research sessions">
+        {filtered.length === 0 ? (
+          <p className="muted small" style={{ textAlign: "center", padding: 20 }}>
+            No saved sessions match your search.
+          </p>
+        ) : (
+          <div className="stack" style={{ gap: 8 }}>
+            {filtered.map((s) => (
+              <Link
+                key={s.id}
+                href={`/sessions/${encodeURIComponent(s.id)}`}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "12px 14px",
+                  borderRadius: "var(--radius-sm)",
+                  border: "1px solid var(--border)",
+                  background: "var(--bg-surface)",
+                  color: "var(--text-primary)",
+                  textDecoration: "none",
+                  gap: 12,
+                }}
+              >
+                <div className="stack" style={{ gap: 2, minWidth: 0 }}>
+                  <strong style={{ fontSize: 14 }}>{s.title}</strong>
+                  <span className="small muted">
+                    {formatTimestamp(s.created_at)} · <span className="mono">{s.id}</span>
+                  </span>
+                </div>
+                <div className="row">
+                  <Badge label={mode === "live" ? "API" : "Demo"} tone={mode === "live" ? "info" : "warning"} />
+                  <IconChevronRight size={16} style={{ color: "var(--text-muted)" }} />
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }
