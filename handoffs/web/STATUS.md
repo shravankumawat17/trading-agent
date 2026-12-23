@@ -34,7 +34,7 @@ No extra runtime libraries were added; `package.json`, `package-lock.json`, and 
 | WEB-07 | PASS | Asset workspace reads `?runId=` to restore report decision context alongside price/NAV series |
 | WEB-08 | PASS | Portfolio page defaults to golden `EQ-A` entry and surfaces backend `INR 3,700` / `3,630` / `70` or HTTP `503` cleanly |
 | WEB-09 | PASS (with note) | `typecheck`, `lint` (0 errors), unit tests (3/3), and `next build` pass. `npm run check:api` differs only due to Windows CRLF checkout (see `CONTRACT-REQUESTS.md` CR-WEB-01) |
-| WEB-10 | PENDING OWNER/BROWSER QA | Production build verified; live interactive browser screenshot capture against running backend+web servers is documented in `TEST-RESULTS.md` as next optional QA gate if Playwright/browser session is attached |
+| WEB-10 | BLOCKED (external Chrome) | All 8 routes built and returned HTTP `200` on live SSR smoke (`127.0.0.1:3001`). Interactive browser screenshots require Chrome remote debugging (`chrome://inspect/#remote-debugging`). |
 
 ## Contract Requests & Limits
 See [CONTRACT-REQUESTS.md](CONTRACT-REQUESTS.md) for CR-WEB-01 (`.gitattributes` LF), CR-WEB-02 (subagent cards API), and CR-WEB-03 (general portfolio valuation).
