@@ -69,7 +69,7 @@ def verify_report_draft(
             )
 
     # 2. Check eligible candidates do not rely on stale/missing mandatory observations.
-    obs_by_inst = {obs.instrument_id: obs for obs in snapshot.observations}
+    obs_by_inst = {obs.instrument_id: obs for obs in snapshot.observations if obs.kind in {"quote", "nav"}}
     for decision in report.candidates:
         if decision.instrument_id not in instrument_ids:
             findings.append(

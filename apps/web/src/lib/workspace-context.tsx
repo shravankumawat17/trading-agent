@@ -13,6 +13,8 @@ export interface BackendHealthInfo {
   persistence: string;
   model_provider: string;
   data_provider: string;
+  owner_consent?: boolean;
+  upstox_status?: string | null;
   worker_required: boolean;
 }
 
@@ -20,6 +22,7 @@ interface WorkspaceContextValue {
   mode: TransportMode;
   health: BackendHealthInfo | null;
   sessions: Session[];
+  connectionError: string | null;
   refreshSessions: () => Promise<void>;
   resetDemo: () => void;
   setPreferredMode: (mode: "auto" | "demo") => void;
@@ -30,6 +33,7 @@ const WorkspaceContext = createContext<WorkspaceContextValue>({
   mode: "demo",
   health: null,
   sessions: [],
+  connectionError: null,
   refreshSessions: async () => {},
   resetDemo: () => {},
   setPreferredMode: () => {},
@@ -41,6 +45,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [mode, setMode] = useState<TransportMode>("demo");
   const [health, setHealth] = useState<BackendHealthInfo | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
 
   const refreshSessions = useCallback(async () => {
     const pref =
@@ -51,6 +56,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     if (effectivePref === "demo") {
       setMode("demo");
       setHealth(null);
+      setConnectionError(null);
       setSessions(demoAdapter.listSessions());
       return;
     }
@@ -64,15 +70,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         const hJson = hRes.ok ? ((await hRes.json()) as BackendHealthInfo) : null;
         setHealth(hJson);
         setMode("live");
+        setConnectionError(
+          hRes.ok ? null : `Backend /health check returned HTTP ${hRes.status}; provider metadata unavailable.`,
+        );
         setSessions(sRes.data.items);
         return;
       }
-    } catch {
-      // Backend disconnected — fall back cleanly to Demo mode
+      setConnectionError(`Backend /api/v1/sessions returned HTTP ${sRes.response.status}. Not substituting demo data.`);
+    } catch (err) {
+      setConnectionError(
+        `Backend unreachable (${err instanceof Error ? err.message : "network error"}). Not substituting demo data.`,
+      );
     }
     setHealth(null);
-    setMode("demo");
-    setSessions(demoAdapter.listSessions());
+    setMode("live");
+    setSessions([]);
   }, []);
 
   useEffect(() => {
@@ -101,6 +113,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         mode,
         health,
         sessions,
+        connectionError,
         refreshSessions,
         resetDemo,
         setPreferredMode,

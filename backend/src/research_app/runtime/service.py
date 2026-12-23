@@ -8,6 +8,7 @@ Zero in-memory business-state dictionaries are used when DATABASE_URL is configu
 from __future__ import annotations
 
 import hashlib
+import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -279,7 +280,7 @@ class IntegratedService:
                         available_at=ev.available_at,
                         retrieved_at=ev.retrieved_at,
                         rights_json=ev.rights.model_dump(mode="json"),
-                        synthetic=True,
+                        synthetic=ev.source_id == "synthetic",
                     )
                     .on_conflict_do_nothing()
                 )
@@ -666,7 +667,26 @@ class IntegratedService:
             rights=row["rights_json"],
         )
 
+    def _data_provider(self) -> str:
+        provider = os.getenv("DATA_PROVIDER", "synthetic")
+        if provider not in {"synthetic", "upstox"}:
+            raise ValueError(f"Unsupported DATA_PROVIDER: {provider!r}")
+        return provider
+
     def list_instruments(self) -> list[dict[str, Any]]:
+        if self._data_provider() == "upstox":
+            from .market_data import catalog
+
+            return [
+                {
+                    **i.model_dump(mode="json"),
+                    "latest_price_inr": None,
+                    "status": "missing",
+                    "as_of": utc_now().isoformat(),
+                    "synthetic": False,
+                }
+                for i in catalog()
+            ]
         now = self.fixture_clock.now()
         out: list[dict[str, Any]] = []
         for ident, price, active, asset_type in FIXTURE_INSTRUMENTS:
@@ -687,6 +707,10 @@ class IntegratedService:
         return out
 
     def get_asset_series(self, asset_id: str) -> AssetSeries | None:
+        if self._data_provider() == "upstox":
+            from .market_data import asset_series
+
+            return asset_series(asset_id)
         prices = {ident: price for ident, price, _, _ in FIXTURE_INSTRUMENTS}
         if asset_id not in prices:
             return None
@@ -753,7 +777,44 @@ class IntegratedService:
     def portfolio_summary(self, portfolio_id: str) -> PortfolioValuation:
         entries = self.portfolio_repo.timeline(owner_id=self.owner_id, portfolio_id=portfolio_id)
         ledger = [e.entry for e in entries]
-        as_of = self.fixture_clock.now()
+        live = self._data_provider() == "upstox"
+        as_of = utc_now() if live else self.fixture_clock.now()
+        if live and ledger:
+            from .market_data import current_quotes
+
+            # Require live marks only for instruments with a non-zero net open position.
+            net_qty: dict[str, Decimal] = {}
+            for e in ledger:
+                delta = e.quantity or Decimal(0)
+                if e.kind == "buy":
+                    net_qty[e.instrument_id] = net_qty.get(e.instrument_id, Decimal(0)) + delta
+                elif e.kind == "sell":
+                    net_qty[e.instrument_id] = net_qty.get(e.instrument_id, Decimal(0)) - delta
+            open_ids = {iid for iid, qty in net_qty.items() if qty > 0}
+            if not open_ids:
+                result = value_portfolio_ledger(ledger, [], as_of)
+                return result.model_copy(update={"synthetic": False})
+            observations = current_quotes(open_ids)
+            as_of = utc_now()
+            marks = [
+                PriceMark(
+                    instrument_id=o.instrument_id,
+                    price_inr=o.value,
+                    observed_at=o.observed_at,
+                    status=o.status,
+                    evidence_id=o.evidence.evidence_id,
+                )
+                for o in observations
+                if o.kind == "quote" and o.value is not None
+            ]
+            if any(m.status != DataStatus.OK for m in marks) or {m.instrument_id for m in marks} != open_ids:
+                raise ValueError("Current portfolio marks are missing or stale; valuation unavailable")
+            with self.engine.begin() as conn:
+                for mark in marks:
+                    ident = hashlib.sha256(mark.model_dump_json().encode()).hexdigest()
+                    conn.execute(pg_insert(price_marks).values(id=ident, **mark.model_dump()).on_conflict_do_nothing())
+            result = value_portfolio_ledger(ledger, marks, as_of)
+            return result.model_copy(update={"synthetic": False})
         # Load latest persisted marks from PostgreSQL
         with self.engine.connect() as conn:
             mark_rows = conn.execute(select(price_marks)).mappings().all()
@@ -774,6 +835,6 @@ class IntegratedService:
                 unrealized_pnl_inr=Decimal("0.00"),
                 realized_pnl_inr=Decimal("0.00"),
                 as_of=as_of,
-                synthetic=True,
+                synthetic=not live,
             )
         return value_portfolio_ledger(ledger, marks, as_of)

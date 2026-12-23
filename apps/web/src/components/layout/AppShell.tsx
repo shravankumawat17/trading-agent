@@ -8,18 +8,23 @@ import {
   IconBriefcase,
   IconChart,
   IconCompass,
+  IconGrid,
   IconHistory,
+  IconHome,
   IconMenu,
   IconMessage,
   IconPlus,
+  IconRefresh,
   IconSettings,
   IconX,
 } from "@/components/ui/Icons";
+import { DEMO_RUN_ID, DEMO_SESSION_ID } from "@/lib/demo-fixtures";
 import { useWorkspace } from "@/lib/workspace-context";
 
 function routeTitle(pathname: string): string {
-  if (pathname === "/") return "New Research";
-  if (pathname.startsWith("/portfolio")) return "Portfolio";
+  if (pathname.startsWith("/workspace")) return "Workspace Overview";
+  if (pathname.startsWith("/research")) return "New Research";
+  if (pathname.startsWith("/portfolio")) return "Portfolio Ledger";
   if (pathname.startsWith("/assets")) return "Asset Explorer";
   if (pathname.startsWith("/history")) return "Session History";
   if (pathname.startsWith("/settings")) return "Settings & Methodology";
@@ -31,18 +36,14 @@ function routeTitle(pathname: string): string {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [navOpen, setNavOpen] = useState(false);
-  const { mode, health, sessions } = useWorkspace();
-  const isPg = mode === "live" && health?.persistence === "postgresql";
-  const badgeLabel = isPg
-    ? "Integrated · PostgreSQL + Worker (Synthetic)"
-    : mode === "live"
-      ? "Fixture API · Synthetic"
-      : "Demo · Synthetic Data";
+  const { mode, health, sessions, connectionError, refreshSessions, setPreferredMode } = useWorkspace();
 
   useEffect(() => {
-    const theme = window.localStorage.getItem("ira-theme");
+    const theme = window.localStorage.getItem("ira-theme-v2");
     if (theme === "light" || theme === "dark") {
       document.documentElement.setAttribute("data-theme", theme);
+    } else {
+      document.documentElement.setAttribute("data-theme", "dark");
     }
     const density = window.localStorage.getItem("ira-density");
     if (density === "compact" || density === "comfortable") {
@@ -50,7 +51,57 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  if (pathname === "/") {
+    return <>{children}</>;
+  }
+
+  const isPg = mode === "live" && health?.persistence === "postgresql";
+  const hasGoldenSeed = mode === "demo" || sessions.some((s) => s.id === DEMO_SESSION_ID);
+  const isUpstox = health?.data_provider === "upstox";
+  const upstoxConnected = isUpstox && health?.upstox_status === "connected";
+
+  const badgeLabel =
+    connectionError && !health
+      ? "Backend Disconnected"
+      : isPg
+        ? `PostgreSQL · ${isUpstox ? (upstoxConnected ? "Upstox" : `Upstox (${health?.upstox_status ?? "check"})`) : (health?.data_provider ?? "synthetic")}`
+        : mode === "live"
+          ? health
+            ? "Fixture API · Synthetic"
+            : "Backend Unavailable"
+          : "Demo · Synthetic Data";
+
+  const badgeTone =
+    connectionError && !health
+      ? "negative"
+      : isPg
+        ? isUpstox && !upstoxConnected
+          ? "warning"
+          : "positive"
+        : mode === "live"
+          ? health
+            ? "info"
+            : "negative"
+          : "warning";
+
   const closeNav = () => setNavOpen(false);
+  const statusDotColor =
+    connectionError && !health
+      ? "var(--neg-fg)"
+      : isPg
+        ? isUpstox && !upstoxConnected
+          ? "var(--warn-fg)"
+          : "var(--pos-fg)"
+        : mode === "live"
+          ? "var(--text-secondary)"
+          : "var(--accent)";
+  const isChatRoute = pathname.startsWith("/sessions/") && !pathname.includes("/runs/");
+  const explorerHref =
+    mode === "demo"
+      ? "/assets/EQ-A"
+      : isUpstox
+        ? "/assets/eq%3ANSE%3AINE002A01018"
+        : "/assets/EQ-A";
 
   return (
     <div className="app-shell">
@@ -65,19 +116,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       />
 
       <aside className={`sidebar ${navOpen ? "open" : ""}`} aria-label="Workspace navigation">
-        <div className="row-between" style={{ paddingRight: 4 }}>
-          <Link href="/" onClick={closeNav} className="brand">
-            <div className="brand-mark" aria-hidden="true">
+        <div className="row-between" style={{ paddingRight: 2 }}>
+          <Link href="/workspace" onClick={closeNav} className="brand">
+            <div className="monogram-gold" aria-hidden="true">
               RL
             </div>
             <div>
               <div className="brand-title">RupeeLens</div>
-              <div className="brand-sub">Indian Research Agent</div>
+              <div className="brand-sub">Private Research Studio</div>
             </div>
           </Link>
           <button
             type="button"
             className="btn btn-sm btn-ghost mobile-menu-btn"
+            style={{ color: "var(--nav-text)" }}
             onClick={closeNav}
             aria-label="Close navigation menu"
           >
@@ -85,7 +137,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
         </div>
 
-        <Link href="/" onClick={closeNav} className="new-research-btn">
+        <Link href="/research" onClick={closeNav} className="new-research-btn">
           <IconPlus size={15} />
           <span>New Research</span>
         </Link>
@@ -93,7 +145,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <nav className="nav-section" aria-label="Primary">
           <div className="nav-label">Workspace</div>
           <Link
-            href="/assets/EQ-A"
+            href="/workspace"
+            onClick={closeNav}
+            className={`nav-link ${pathname === "/workspace" ? "active" : ""}`}
+          >
+            <IconGrid size={16} />
+            <span>Overview</span>
+          </Link>
+          <Link
+            href={explorerHref}
             onClick={closeNav}
             className={`nav-link ${pathname.startsWith("/assets") ? "active" : ""}`}
           >
@@ -108,14 +168,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <IconBriefcase size={16} />
             <span>Portfolio</span>
           </Link>
-          <Link
-            href="/sessions/00000000-0000-0000-0000-000000000001/runs/00000000-0000-0000-0000-000000000002"
-            onClick={closeNav}
-            className={`nav-link ${pathname.includes("/runs/") ? "active" : ""}`}
-          >
-            <IconChart size={16} />
-            <span>Golden Report</span>
-          </Link>
+          {hasGoldenSeed && (
+            <Link
+              href={`/sessions/${DEMO_SESSION_ID}/runs/${DEMO_RUN_ID}`}
+              onClick={closeNav}
+              className={`nav-link ${pathname.includes("/runs/") ? "active" : ""}`}
+            >
+              <IconChart size={16} />
+              <span>Golden Report</span>
+            </Link>
+          )}
           <Link
             href="/history"
             onClick={closeNav}
@@ -137,16 +199,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="nav-section">
           <div className="nav-label">Recent Sessions</div>
           {sessions.length === 0 ? (
-            <p className="muted small" style={{ padding: "4px 10px" }}>
+            <p style={{ padding: "4px 11px", fontSize: 12, color: "var(--nav-text-muted)" }}>
               No saved sessions yet
             </p>
           ) : (
-            sessions.slice(0, 10).map((s) => {
+            sessions.slice(0, 8).map((s) => {
               const href = `/sessions/${encodeURIComponent(s.id)}`;
               const active = pathname === href || pathname.startsWith(`${href}/`);
               return (
                 <Link key={s.id} href={href} onClick={closeNav} className={`nav-link ${active ? "active" : ""}`}>
-                  <IconMessage size={14} style={{ flexShrink: 0, opacity: 0.7 }} />
+                  <IconMessage size={14} style={{ flexShrink: 0, opacity: 0.72 }} />
                   <span className="nav-session-title">{s.title}</span>
                 </Link>
               );
@@ -154,15 +216,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </div>
 
-        <div className="sidebar-footer">
-          <strong>{isPg ? "Integrated Engine Mode" : mode === "live" ? "Fixture API Mode" : "Demo / Synthetic Data"}</strong>
-          <span>
-            {isPg
-              ? `PostgreSQL + separate worker active. Provider: ${health?.model_provider ?? "fake"} · Inputs synthetic.`
-              : mode === "live"
-                ? "Connected to loopback fixture API. Synthetic fixtures only."
-                : "Backend disconnected. Using deterministic G0 browser fixtures. No live quotes or orders."}
-          </span>
+        <div className="sidebar-bottom">
+          <Link href="/" onClick={closeNav} className="nav-link">
+            <IconHome size={15} />
+            <span>Landing Story</span>
+          </Link>
+
+          <Link href="/settings" onClick={closeNav} className="sidebar-footer-card">
+            <strong>
+              <span className="status-dot" style={{ background: statusDotColor }} aria-hidden="true" />
+              <span>
+                {connectionError && !health
+                  ? "Backend Disconnected"
+                  : isPg
+                    ? "Integrated Engine"
+                    : mode === "live"
+                      ? "Fixture API Mode"
+                      : "Demo · Synthetic"}
+              </span>
+            </strong>
+            <span>
+              {connectionError && !health
+                ? "Auto-detect failed. Click to retry or switch to Demo mode."
+                : isPg
+                  ? `Data: ${health?.data_provider ?? "synthetic"} · Model: ${health?.model_provider ?? "fake"} · Click to configure.`
+                  : mode === "live"
+                    ? "Connected to local fixture API. Configure in Settings."
+                    : "Offline browser fixtures active. Click to connect API or Upstox."}
+            </span>
+          </Link>
         </div>
       </aside>
 
@@ -180,15 +262,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </button>
             <span className="topbar-breadcrumb">{routeTitle(pathname)}</span>
           </div>
-          <div className="row">
-            <Badge
-              label={badgeLabel}
-              tone={isPg ? "positive" : mode === "live" ? "info" : "warning"}
-            />
+          <div className="topbar-actions">
+            <Link href="/settings" style={{ textDecoration: "none" }}>
+              <Badge label={badgeLabel} tone={badgeTone} />
+            </Link>
+            <Link href="/research" className="btn btn-sm btn-primary">
+              <IconPlus size={14} />
+              <span>Research</span>
+            </Link>
           </div>
         </header>
 
-        <main id="main-content" className="content">
+        {connectionError && (
+          <div
+            className="banner banner-negative"
+            role="alert"
+            style={{ margin: "12px 24px 0", flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}
+          >
+            <span>
+              <strong>Backend connection issue:</strong> {connectionError}
+            </span>
+            <div className="row" style={{ gap: 8 }}>
+              <button type="button" className="btn btn-sm" onClick={() => refreshSessions()}>
+                <IconRefresh size={13} />
+                <span>Retry API</span>
+              </button>
+              <button type="button" className="btn btn-sm" onClick={() => setPreferredMode("demo")}>
+                Switch to Demo
+              </button>
+            </div>
+          </div>
+        )}
+
+        <main id="main-content" className={isChatRoute ? "content-flush" : "content"}>
           {children}
         </main>
       </div>

@@ -48,11 +48,19 @@ export function AssetChart({ series }: { series: AssetSeries }) {
             </span>
           </div>
           <div className="filter-pills">
-            {[
-              { label: "All", val: 0 },
-              { label: "3D", val: 3 },
-              { label: "2D", val: 2 },
-            ].map((opt) => (
+            {(allPoints.length > 10
+              ? [
+                  { label: "All", val: 0 },
+                  { label: "90 bars", val: 90 },
+                  { label: "30 bars", val: 30 },
+                  { label: "10 bars", val: 10 },
+                ]
+              : [
+                  { label: "All", val: 0 },
+                  { label: "3 bars", val: 3 },
+                  { label: "2 bars", val: 2 },
+                ]
+            ).map((opt) => (
               <button
                 key={opt.label}
                 type="button"
@@ -191,14 +199,24 @@ export function AssetChart({ series }: { series: AssetSeries }) {
           <span>H: {formatInr(activeCandle.high)}</span>
           <span>L: {formatInr(activeCandle.low)}</span>
           <span>C: {formatInr(activeCandle.close)}</span>
-          <span className="muted">Vol: {activeCandle.volume ?? "—"}</span>
+          <span className="muted">
+            Vol: {activeCandle.volume != null ? Number(activeCandle.volume).toLocaleString("en-IN") : "—"}
+          </span>
         </div>
         <div className="filter-pills">
-          {[
-            { label: "All", val: 0 },
-            { label: "3D", val: 3 },
-            { label: "2D", val: 2 },
-          ].map((opt) => (
+          {(allCandles.length > 10
+            ? [
+                { label: "All", val: 0 },
+                { label: "90 bars", val: 90 },
+                { label: "30 bars", val: 30 },
+                { label: "10 bars", val: 10 },
+              ]
+            : [
+                { label: "All", val: 0 },
+                { label: "3 bars", val: 3 },
+                { label: "2 bars", val: 2 },
+              ]
+          ).map((opt) => (
             <button
               key={opt.label}
               type="button"
@@ -234,7 +252,7 @@ export function AssetChart({ series }: { series: AssetSeries }) {
                 strokeDasharray="3 3"
               />
               <text x={pad.left - 10} y={yFor(tick) + 4} textAnchor="end" fontSize="11" fill="var(--text-muted)">
-                {tick.toFixed(2)}
+                ₹{tick.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </text>
             </g>
           ))}
@@ -258,7 +276,11 @@ export function AssetChart({ series }: { series: AssetSeries }) {
             const up = close >= open;
             const color = up ? "var(--pos-fg)" : "var(--neg-fg)";
             const bodyTop = yFor(Math.max(open, close));
-            const bodyHeight = Math.max(Math.abs(yFor(open) - yFor(close)), 5);
+            const bodyHeight = Math.max(Math.abs(yFor(open) - yFor(close)), 2);
+            const bodyW = Math.max(1.5, Math.min(24, stepX * 0.68));
+            const volW = Math.max(1, Math.min(20, stepX * 0.56));
+            const labelStride = Math.max(1, Math.ceil(candles.length / 7));
+            const showDate = i === 0 || i === candles.length - 1 || i % labelStride === 0;
             const cx = xCenter(i);
             const vH = (vol / maxVol) * volH;
             return (
@@ -274,38 +296,40 @@ export function AssetChart({ series }: { series: AssetSeries }) {
               >
                 {hoverIdx === i && (
                   <rect
-                    x={cx - stepX / 2 + 4}
+                    x={cx - Math.max(stepX / 2, 2)}
                     y={pad.top}
-                    width={stepX - 8}
+                    width={Math.max(stepX, 4)}
                     height={volTop + volH - pad.top}
                     fill="var(--bg-subtle)"
                     opacity="0.7"
-                    rx="4"
+                    rx="2"
                   />
                 )}
-                <line x1={cx} y1={yFor(high)} x2={cx} y2={yFor(low)} stroke={color} strokeWidth="2" />
+                <line x1={cx} y1={yFor(high)} x2={cx} y2={yFor(low)} stroke={color} strokeWidth={stepX < 4 ? "1" : "1.6"} />
                 <rect
-                  x={cx - 13}
+                  x={cx - bodyW / 2}
                   y={bodyTop}
-                  width="26"
+                  width={bodyW}
                   height={bodyHeight}
                   fill={up ? color : "var(--bg-surface)"}
                   stroke={color}
-                  strokeWidth="2"
-                  rx="2"
+                  strokeWidth={stepX < 4 ? "0.75" : "1.5"}
+                  rx={stepX < 6 ? "0.5" : "2"}
                 />
                 <rect
-                  x={cx - 11}
+                  x={cx - volW / 2}
                   y={volTop + volH - vH}
-                  width="22"
-                  height={Math.max(vH, 2)}
+                  width={volW}
+                  height={Math.max(vH, 1.5)}
                   fill={color}
                   opacity="0.32"
-                  rx="2"
+                  rx="1"
                 />
-                <text x={cx} y={height - 10} textAnchor="middle" fontSize="11" fill="var(--text-muted)">
-                  {formatShortDate(c.timestamp)}
-                </text>
+                {showDate && (
+                  <text x={cx} y={height - 10} textAnchor="middle" fontSize="11" fill="var(--text-muted)">
+                    {formatShortDate(c.timestamp)}
+                  </text>
+                )}
               </g>
             );
           })}
@@ -336,7 +360,9 @@ export function AssetChart({ series }: { series: AssetSeries }) {
                 <td className="num">{formatInr(c.high)}</td>
                 <td className="num">{formatInr(c.low)}</td>
                 <td className="num">{formatInr(c.close)}</td>
-                <td className="num">{c.volume ?? "—"}</td>
+                <td className="num">
+                  {c.volume != null ? Number(c.volume).toLocaleString("en-IN") : "—"}
+                </td>
               </tr>
             ))}
           </tbody>

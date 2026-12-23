@@ -49,11 +49,14 @@ def load_ignored_env_file(env_path: str | Path | None = None) -> list[str]:
     candidates: list[Path] = []
     if env_path is not None:
         candidates.append(Path(env_path))
-    env_override = os.getenv("UPSTOX_ENV_FILE")
-    if env_override:
-        candidates.append(Path(env_override))
-    # Default: repository root relative to this module (backend/src/research_app/ingestion/upstox_auth.py)
-    candidates.append(Path(__file__).resolve().parents[4] / ".env")
+    else:
+        env_override = os.getenv("UPSTOX_ENV_FILE")
+        if env_override:
+            # Fail closed if an explicit UPSTOX_ENV_FILE override is specified (do not fall back to repo .env).
+            candidates.append(Path(env_override))
+        else:
+            # Default: repository root relative to this module (backend/src/research_app/ingestion/upstox_auth.py)
+            candidates.append(Path(__file__).resolve().parents[4] / ".env")
 
     loaded_names: list[str] = []
     for path in candidates:
@@ -285,21 +288,23 @@ class UpstoxAuthManager:
     ) -> dict[str, Any]:
         """Validate CSRF state and exchange single-use authorization code server-side."""
         if error:
-            self._last_error_code = "denied_authorization"
-            self._last_error_message = _scrub(
+            msg = _scrub(
                 f"Upstox authorization denied: {error_description or error}",
                 self._api_key,
                 self._api_secret,
+                self._access_token,
+                self._analytics_token,
             )
-            raise UpstoxAuthError(
-                code="denied_authorization",
-                message=self._last_error_message,
-                http_status=400,
+            now = self.clock()
+            has_valid_state = bool(
+                state and any(secrets.compare_digest(p, state) and exp > now for p, exp in self._pending_states.items())
             )
+            if has_valid_state:
+                self._last_error_code = "denied_authorization"
+                self._last_error_message = msg
+            raise UpstoxAuthError(code="denied_authorization", message=msg, http_status=400)
 
         if not state:
-            self._last_error_code = "invalid_state"
-            self._last_error_message = "Missing OAuth state parameter."
             raise UpstoxAuthError(code="invalid_state", message="Missing OAuth state parameter.", http_status=400)
 
         now = self.clock()
@@ -309,14 +314,14 @@ class UpstoxAuthManager:
                 matched_state = pending
                 if exp <= now:
                     del self._pending_states[pending]
-                    self._last_error_code = "invalid_state"
-                    self._last_error_message = "OAuth state expired. Start authorization again."
-                    raise UpstoxAuthError(code="invalid_state", message=self._last_error_message, http_status=400)
+                    raise UpstoxAuthError(
+                        code="invalid_state", message="OAuth state expired. Start authorization again.", http_status=400
+                    )
                 break
         if matched_state is None:
-            self._last_error_code = "invalid_state"
-            self._last_error_message = "Invalid OAuth state parameter (CSRF check failed)."
-            raise UpstoxAuthError(code="invalid_state", message=self._last_error_message, http_status=400)
+            raise UpstoxAuthError(
+                code="invalid_state", message="Invalid OAuth state parameter (CSRF check failed).", http_status=400
+            )
         del self._pending_states[matched_state]
 
         if not code:

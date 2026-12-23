@@ -22,24 +22,31 @@ interface UpstoxStatus {
 }
 
 export default function SettingsPage() {
-  const { mode, preferredMode, setPreferredMode, resetDemo } = useWorkspace();
+  const { mode, health, preferredMode, setPreferredMode, resetDemo } = useWorkspace();
   const [section, setSection] = useState<SectionId>("display");
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useState<"light" | "dark">("dark");
   const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<{ text: string; tone: "positive" | "negative" | "info" } | null>(null);
   const [upstox, setUpstox] = useState<UpstoxStatus | null>(null);
+  const [upstoxError, setUpstoxError] = useState<string | null>(null);
   const [upstoxBusy, setUpstoxBusy] = useState(false);
 
   const loadUpstoxStatus = useCallback(async () => {
     if (mode !== "live") {
       setUpstox(null);
+      setUpstoxError(null);
       return;
     }
+    setUpstoxError(null);
     try {
       const res = await fetch("/api/v1/providers/upstox/status", { cache: "no-store" });
-      if (res.ok) setUpstox((await res.json()) as UpstoxStatus);
+      if (res.ok) {
+        setUpstox((await res.json()) as UpstoxStatus);
+      } else {
+        setUpstoxError(`Unable to fetch Upstox status (HTTP ${res.status}).`);
+      }
     } catch {
-      // Backend unreachable
+      setUpstoxError("Backend unreachable while checking Upstox status.");
     }
   }, [mode]);
 
@@ -48,38 +55,42 @@ export default function SettingsPage() {
   }, [loadUpstoxStatus]);
 
   useEffect(() => {
-    const savedTheme = window.localStorage.getItem("ira-theme");
-    if (savedTheme === "dark") setTheme("dark");
+    const savedTheme = window.localStorage.getItem("ira-theme-v2");
+    if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
+    else setTheme("dark");
     const savedDensity = window.localStorage.getItem("ira-density");
-    if (savedDensity === "compact") setDensity("compact");
+    if (savedDensity === "compact" || savedDensity === "comfortable") setDensity(savedDensity);
   }, []);
 
   const applyTheme = (next: "light" | "dark") => {
     setTheme(next);
-    window.localStorage.setItem("ira-theme", next);
+    window.localStorage.setItem("ira-theme-v2", next);
     document.documentElement.setAttribute("data-theme", next);
-    setNote(`Appearance updated to ${next} mode.`);
+    setNote({ text: `Appearance updated to ${next === "dark" ? "Obsidian" : "Light"} mode.`, tone: "positive" });
   };
 
   const applyDensity = (next: "comfortable" | "compact") => {
     setDensity(next);
     window.localStorage.setItem("ira-density", next);
     document.documentElement.setAttribute("data-density", next);
-    setNote(`Table density set to ${next}.`);
+    setNote({ text: `Table density set to ${next}.`, tone: "positive" });
   };
 
   return (
     <div className="content-narrow stack-lg">
-      <div>
-        <h1>Settings &amp; Methodology</h1>
-        <p className="small muted">
-          Local-only display preferences, synthetic demo controls, and research pipeline documentation.
-        </p>
+      <div className="page-header">
+        <div className="page-header-copy">
+          <h1>Settings &amp; Methodology</h1>
+          <p className="small muted">
+            Local-only display preferences, synthetic demo controls, Upstox read-only configuration, and pipeline
+            documentation.
+          </p>
+        </div>
       </div>
 
       {note && (
-        <div className="banner banner-positive" role="status">
-          <span>{note}</span>
+        <div className={`banner banner-${note.tone}`} role="status">
+          <span>{note.text}</span>
         </div>
       )}
 
@@ -109,28 +120,32 @@ export default function SettingsPage() {
           {section === "display" && (
             <section className="card stack">
               <h2>Display Preferences</h2>
-              <div className="field">
-                <label htmlFor="pref-theme">Appearance theme</label>
+              <fieldset className="field" style={{ border: "none", padding: 0, margin: 0 }}>
+                <legend style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)", marginBottom: 6 }}>
+                  Appearance theme
+                </legend>
                 <div className="row">
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${theme === "light" ? "btn-primary" : ""}`}
-                    onClick={() => applyTheme("light")}
-                  >
-                    Light (Default)
-                  </button>
                   <button
                     type="button"
                     className={`btn btn-sm ${theme === "dark" ? "btn-primary" : ""}`}
                     onClick={() => applyTheme("dark")}
                   >
-                    Dark
+                    Obsidian (Default)
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${theme === "light" ? "btn-primary" : ""}`}
+                    onClick={() => applyTheme("light")}
+                  >
+                    Light
                   </button>
                 </div>
-              </div>
+              </fieldset>
 
-              <div className="field">
-                <label htmlFor="pref-density">Table density</label>
+              <fieldset className="field" style={{ border: "none", padding: 0, margin: 0 }}>
+                <legend style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)", marginBottom: 6 }}>
+                  Table density
+                </legend>
                 <div className="row">
                   <button
                     type="button"
@@ -147,7 +162,7 @@ export default function SettingsPage() {
                     Compact
                   </button>
                 </div>
-              </div>
+              </fieldset>
               <p className="small muted">
                 Preferences are stored in local browser storage only. No real portfolio data or API credentials are
                 stored client-side.
@@ -160,13 +175,48 @@ export default function SettingsPage() {
               <div className="row-between">
                 <h2>Data Source &amp; Demo Mode</h2>
                 <Badge
-                  label={mode === "live" ? "Fixture API Connected" : "Standalone Demo Mode"}
-                  tone={mode === "live" ? "info" : "warning"}
+                  label={
+                    mode === "demo"
+                      ? "Standalone Demo Mode"
+                      : health?.persistence === "postgresql"
+                        ? `PostgreSQL · ${health.data_provider}`
+                        : health
+                          ? "Fixture API Connected"
+                          : "Backend Unreachable"
+                  }
+                  tone={
+                    mode === "demo"
+                      ? "warning"
+                      : health?.persistence === "postgresql"
+                        ? "positive"
+                        : health
+                          ? "info"
+                          : "negative"
+                  }
                 />
               </div>
+              {health && (
+                <div className="stack small" style={{ gap: 4, padding: "10px 12px", borderRadius: "var(--radius-sm)", background: "var(--bg-canvas)", border: "1px solid var(--border)" }}>
+                  <div>
+                    <strong>Persistence:</strong> <span className="mono">{health.persistence}</span>
+                  </div>
+                  <div>
+                    <strong>DATA_PROVIDER:</strong> <span className="mono">{health.data_provider}</span>
+                  </div>
+                  <div>
+                    <strong>MODEL_PROVIDER:</strong> <span className="mono">{health.model_provider}</span>
+                  </div>
+                  {health.data_provider === "upstox" && (
+                    <div>
+                      <strong>UPSTOX_OWNER_CONSENT:</strong> <span className="mono">{health.owner_consent ? "1" : "0"}</span> ·{" "}
+                      <strong>Status:</strong> <span className="mono">{health.upstox_status ?? "unknown"}</span>
+                    </div>
+                  )}
+                </div>
+              )}
               <p className="small muted">
-                When the local FastAPI backend is stopped, the app automatically operates in deterministic,
-                explicitly labelled synthetic demo mode using canonical G0 fixtures.
+                Auto-detect connects to the local FastAPI backend and surfaces an explicit banner if unreachable (it
+                never silently substitutes fake demo data).
               </p>
 
               <div className="field">
@@ -179,7 +229,7 @@ export default function SettingsPage() {
                     className={`btn btn-sm ${preferredMode === "auto" ? "btn-primary" : ""}`}
                     onClick={() => {
                       setPreferredMode("auto");
-                      setNote("Transport set to Auto-detect (uses /api/v1 if reachable, otherwise Demo mode).");
+                      setNote({ text: "Transport set to Auto-detect (connects to /api/v1).", tone: "info" });
                     }}
                   >
                     Auto-detect API
@@ -189,7 +239,7 @@ export default function SettingsPage() {
                     className={`btn btn-sm ${preferredMode === "demo" ? "btn-primary" : ""}`}
                     onClick={() => {
                       setPreferredMode("demo");
-                      setNote("Forced Standalone Demo Mode.");
+                      setNote({ text: "Switched to Standalone Demo Mode (synthetic fixtures).", tone: "info" });
                     }}
                   >
                     Force Demo Mode
@@ -197,19 +247,21 @@ export default function SettingsPage() {
                 </div>
               </div>
 
-              <div style={{ paddingTop: 6, borderTop: "1px solid var(--border)" }}>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-danger"
-                  onClick={() => {
-                    resetDemo();
-                    setNote("Synthetic demo state reset to canonical G0 baseline.");
-                  }}
-                >
-                  <IconRefresh size={13} />
-                  <span>Reset Synthetic Demo State</span>
-                </button>
-              </div>
+              {mode === "demo" && (
+                <div style={{ paddingTop: 6, borderTop: "1px solid var(--border)" }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    onClick={() => {
+                      resetDemo();
+                      setNote({ text: "Synthetic demo state reset to canonical G0 baseline.", tone: "positive" });
+                    }}
+                  >
+                    <IconRefresh size={13} />
+                    <span>Reset Synthetic Demo State</span>
+                  </button>
+                </div>
+              )}
             </section>
           )}
 
@@ -245,6 +297,11 @@ export default function SettingsPage() {
                   Switch to <strong>Auto-detect API</strong> in Data &amp; Demo Mode to inspect the server-side Upstox
                   connection. Secrets and tokens never leave the backend.
                 </p>
+              ) : upstoxError ? (
+                <div className="banner banner-negative" role="alert">
+                  <strong>Upstox status unavailable</strong>
+                  <span>{upstoxError}</span>
+                </div>
               ) : (
                 <>
                   <p className="small muted">{upstox?.message ?? "Checking server-side Upstox status…"}</p>
@@ -282,10 +339,12 @@ export default function SettingsPage() {
                           const data = (await res.json()) as { authorize_url?: string; message?: string };
                           if (res.ok && data.authorize_url) {
                             window.open(data.authorize_url, "_blank", "noopener,noreferrer");
-                            setNote("Opened Upstox login dialog in a new tab. Return here and click Refresh status after approving.");
+                            setNote({ text: "Opened Upstox login dialog in a new tab. Return here and click Refresh status after approving.", tone: "info" });
                           } else {
-                            setNote(data.message ?? "Could not start Upstox authorization.");
+                            setNote({ text: data.message ?? `Could not start Upstox authorization (HTTP ${res.status}).`, tone: "negative" });
                           }
+                        } catch {
+                          setNote({ text: "Network error starting Upstox authorization.", tone: "negative" });
                         } finally {
                           setUpstoxBusy(false);
                         }
@@ -308,9 +367,15 @@ export default function SettingsPage() {
                       onClick={async () => {
                         setUpstoxBusy(true);
                         try {
-                          await fetch("/api/v1/providers/upstox/disconnect", { method: "POST" });
+                          const res = await fetch("/api/v1/providers/upstox/disconnect", { method: "POST" });
                           await loadUpstoxStatus();
-                          setNote("Disconnected server-side Upstox token.");
+                          if (res.ok) {
+                            setNote({ text: "Cleared server-side OAuth token (note: env UPSTOX_ANALYTICS_TOKEN remains active until removed from server .env).", tone: "info" });
+                          } else {
+                            setNote({ text: `Disconnect failed (HTTP ${res.status}).`, tone: "negative" });
+                          }
+                        } catch {
+                          setNote({ text: "Network error while disconnecting Upstox.", tone: "negative" });
                         } finally {
                           setUpstoxBusy(false);
                         }

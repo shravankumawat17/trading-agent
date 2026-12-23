@@ -57,7 +57,7 @@ class FakeModelGateway:
 class NvidiaModelGateway:
     """Explicitly selected hosted gateway. Only send data permitted for remote processing."""
 
-    def __init__(self, *, api_key: str, model: str, max_tokens: int = 128) -> None:
+    def __init__(self, *, api_key: str, model: str, max_tokens: int = 4096) -> None:
         if not api_key or not model or max_tokens < 1:
             raise ModelGatewayError("NVIDIA API key, model and positive token limit are required")
         self._api_key = api_key
@@ -75,8 +75,13 @@ class NvidiaModelGateway:
                     "messages": [{"role": "user", "content": prompt}],
                     "max_tokens": self._max_tokens,
                     "stream": False,
+                    **(
+                        {"reasoning_effort": "medium", "chat_template_kwargs": {"force_nonempty_content": True}}
+                        if self._model.startswith("nvidia/nemotron-")
+                        else {}
+                    ),
                 },
-                timeout=60.0,
+                timeout=120.0,
             )
             response.raise_for_status()
             payload = response.json()
@@ -91,13 +96,59 @@ class NvidiaModelGateway:
         )
 
 
+class LocalModelGateway:
+    """Loopback Ollama inference for data restricted to local processing."""
+
+    def generate(self, prompt: str, *, allowed_tools: frozenset[str] = frozenset()) -> tuple[ModelResult, ModelUsage]:
+        model = os.getenv("LOCAL_RESEARCH_MODEL", "qwen3.5:2b")
+        if model.endswith(":cloud"):
+            raise ModelGatewayError("Local research requires local model weights")
+        try:
+            response = httpx.post(
+                "http://127.0.0.1:11434/api/chat",
+                json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "stream": False,
+                    "think": False,
+                    "options": {"num_predict": 512},
+                },
+                timeout=180.0,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            summary = payload["message"]["content"]
+            if not isinstance(summary, str) or not summary.strip():
+                raise ValueError("Empty model response")
+            tokens = int(payload.get("prompt_eval_count", 0)) + int(payload.get("eval_count", 0))
+        except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+            raise ModelGatewayError("Local research model unavailable or invalid response") from exc
+        return ModelResult(summary=summary, tool_requests=[], synthetic=False), ModelUsage(
+            1, tokens, "ollama-local", model
+        )
+
+
+def evidence_gateway(gateway: ModelGateway, evidence) -> ModelGateway:
+    """Route restricted evidence to local inference; do not transmit it to NVIDIA."""
+    if isinstance(gateway, NvidiaModelGateway) and any(not e.rights.hosted_model for e in evidence):
+        if any(not e.rights.local_model for e in evidence):
+            raise ModelGatewayError("Evidence does not permit local or hosted model processing")
+        return LocalModelGateway()
+    return gateway
+
+
 def gateway_from_environment() -> ModelGateway:
     """Use the offline gateway unless hosted inference is explicitly enabled."""
     provider = os.getenv("MODEL_PROVIDER", "fake")
     if provider == "fake":
         return FakeModelGateway()
     if provider == "nvidia":
-        return NvidiaModelGateway(api_key=os.getenv("NVIDIA_API_KEY", ""), model=os.getenv("NVIDIA_MODEL", ""))
+        return NvidiaModelGateway(
+            api_key=os.getenv("NVIDIA_API_KEY", ""),
+            model=os.getenv("NVIDIA_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b"),
+        )
+    if provider == "ollama-local":
+        return LocalModelGateway()
     raise ModelGatewayError("Unsupported model provider")
 
 

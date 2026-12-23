@@ -1,0 +1,38 @@
+{
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "page_errors": [],
+  "failed_requests": [],
+  "overflows": [],
+  "checks": {
+    "upstox_probe": {
+      "endpoint": "https://api.upstox.com/v2/market-quote/quotes",
+      "http_status": 200,
+      "freshness": "ok",
+      "fields_count": 17,
+      "checked_at": "2026-12-23T11:59:26.563534+00:00",
+      "api_status": 200
+    },
+    "api_report_outcome": "RANKED",
+    "api_report_limitations_count": 2,
+    "api_report_claims_count": 1,
+    "landing_fonts": [
+      "Plus Jakarta Sans",
+      "Plus Jakarta Sans Fallback",
+      "JetBrains Mono"
+    ],
+    "settings_shows_providers": true,
+    "upstox_connected_badge": true,
+    "workspace_table_rows_capped": true,
+    "workspace_row_count": 50,
+    "report_ranked_badge": true,
+    "report_limitations_visible": true,
+    "report_claims_visible": false,
+    "chart_upstox_badge": true,
+    "chart_bars_pill_90": false,
+    "research_upstox_disclosure": true,
+    "session_persists_after_reload": true,
+    "missing_asset_error_shown": true
+  }
+}

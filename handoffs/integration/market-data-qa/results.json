@@ -1,0 +1,13 @@
+{
+  "mode": "MOCKED UPSTOX HTTP / real API, PostgreSQL, worker and browser",
+  "checks": {
+    "previous_run_survives_api_and_worker_restart": true,
+    "browser_intake_to_pg_worker_upstox_snapshot_report": true,
+    "real_ohlc_from_mock_upstox_not_flat_candles": true,
+    "portfolio_marks_from_mock_upstox_via_pg_api": true,
+    "no_browser_page_errors": true
+  },
+  "run_id": "4c5774a9-2ac7-435a-85b4-c1d0d569bc24",
+  "report_outcome": "RANKED",
+  "errors": []
+}

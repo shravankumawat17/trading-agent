@@ -8,17 +8,24 @@ import type { EntryResult, PortfolioEntry, PortfolioValuation } from "@/api/clie
 import { Badge } from "@/components/ui/Badge";
 import { IconRefresh } from "@/components/ui/Icons";
 import { demoAdapter } from "@/lib/demo-adapter";
-import { DEMO_INSTRUMENTS, DEMO_PORTFOLIO_ID, DEMO_RUN_ID, DEMO_SESSION_ID } from "@/lib/demo-fixtures";
+import { DEMO_PORTFOLIO_ID, DEMO_RUN_ID, DEMO_SESSION_ID } from "@/lib/demo-fixtures";
 import { formatInr, formatTimestamp } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace-context";
+import { useInstrumentsState } from "@/lib/use-instruments";
 
 export default function PortfolioPage() {
-  const { mode, resetDemo } = useWorkspace();
+  const { mode, health, resetDemo } = useWorkspace();
+  const { items: instruments } = useInstrumentsState();
   const [entries, setEntries] = useState<EntryResult[]>([]);
   const [valuation, setValuation] = useState<PortfolioValuation | null>(null);
   const [valuationNote, setValuationNote] = useState<string | null>(null);
   const [activePortfolioId, setActivePortfolioId] = useState<string>(DEMO_PORTFOLIO_ID);
   const [instrumentId, setInstrumentId] = useState("EQ-A");
+  useEffect(() => {
+    if (mode !== "demo" && instruments.length && !instruments.some((i) => i.instrument_id === instrumentId)) {
+      setInstrumentId(instruments[0].instrument_id);
+    }
+  }, [mode, instruments, instrumentId]);
   const [kind, setKind] = useState<PortfolioEntry["kind"]>("buy");
   const [quantity, setQuantity] = useState("4");
   const [priceInr, setPriceInr] = useState("905");
@@ -47,6 +54,12 @@ export default function PortfolioPage() {
         if (pData.items && pData.items.length > 0) {
           pid = pData.items[0].id;
           setActivePortfolioId(pid);
+        } else {
+          setActivePortfolioId("");
+          setEntries([]);
+          setValuation(null);
+          setValuationNote("No portfolio created yet. Create a portfolio below to start recording external fills.");
+          return;
         }
       }
       const [sumRes, tlRes] = await Promise.all([
@@ -75,6 +88,13 @@ export default function PortfolioPage() {
   useEffect(() => {
     loadPortfolio();
   }, [loadPortfolio]);
+
+  useEffect(() => {
+    if (mode === "live" && instruments.length > 0 && !instruments.some((i) => i.instrument_id === instrumentId)) {
+      const preferred = instruments.find((i) => i.instrument_id === "eq:NSE:INE002A01018") ?? instruments[0];
+      setInstrumentId(preferred.instrument_id);
+    }
+  }, [mode, instruments, instrumentId]);
 
   const handleRecord = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -139,27 +159,65 @@ export default function PortfolioPage() {
 
   return (
     <div className="stack-lg">
-      <div className="row-between">
-        <div>
+      <div className="page-header">
+        <div className="page-header-copy">
           <h1>Portfolio Ledger</h1>
           <p className="small muted">
             Actual manually recorded fills, separated from planned research allocations. No broker execution.
           </p>
         </div>
-        <div className="row">
-          <Badge label="Synthetic golden mark" tone="warning" />
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => {
-              resetDemo();
-              setFeedback("Reset to canonical golden EQ-A transaction (4 units @ INR 905 + INR 10 fee).");
-              loadPortfolio();
-            }}
-          >
-            <IconRefresh size={13} />
-            <span>Reset to Golden Case</span>
-          </button>
+        <div className="page-actions">
+          <Badge
+            label={
+              valuation?.synthetic === false
+                ? "Live Upstox marks"
+                : mode === "demo"
+                  ? "Synthetic golden mark"
+                  : valuation
+                    ? "PostgreSQL marks"
+                    : "Marks unavailable"
+            }
+            tone={valuation?.synthetic === false ? "positive" : valuation ? "warning" : "neutral"}
+          />
+          {mode !== "demo" && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={async () => {
+                setError(null);
+                try {
+                  const response = await fetch("/api/v1/portfolios", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ title: "My portfolio" }),
+                  });
+                  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                  const result = (await response.json()) as { id: string };
+                  setActivePortfolioId(result.id);
+                  setFeedback("Portfolio created.");
+                  await loadPortfolio();
+                } catch {
+                  setError("Could not create portfolio.");
+                }
+              }}
+            >
+              Create portfolio
+            </button>
+          )}
+          {mode === "demo" && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                resetDemo();
+                setFeedback("Reset to canonical golden EQ-A transaction (4 units @ INR 905 + INR 10 fee).");
+                loadPortfolio();
+              }}
+            >
+              <IconRefresh size={13} />
+              <span>Reset to Golden Case</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -169,7 +227,7 @@ export default function PortfolioPage() {
             <span className="kpi-label">Market Value</span>
             <span className="kpi-value">{formatInr(valuation.market_value_inr)}</span>
             <span className="small muted">
-              {entries.length === 1 && entries[0].entry.instrument_id === "EQ-A"
+              {valuation.synthetic === false ? "Dated provider quotes" : entries.length === 1 && entries[0].entry.instrument_id === "EQ-A"
                 ? "Mark: INR 925.00 (synthetic)"
                 : "QUANT FIFO marks (synthetic)"}
             </span>
@@ -177,7 +235,7 @@ export default function PortfolioPage() {
           <div className="kpi">
             <span className="kpi-label">Invested Cost Basis</span>
             <span className="kpi-value">{formatInr(valuation.cost_basis_inr)}</span>
-            <span className="small muted">Includes INR 10.00 fee</span>
+            <span className="small muted">Includes recorded transaction fees</span>
           </div>
           <div className="kpi">
             <span className="kpi-label">Unrealized P&amp;L</span>
@@ -207,10 +265,12 @@ export default function PortfolioPage() {
         </section>
       ) : (
         <div className="banner banner-warning" role="status">
-          <strong>General portfolio valuation unavailable (CR-WEB-03)</strong>
+          <strong>{mode === "live" ? "Portfolio valuation unavailable" : "Synthetic golden fixture baseline"}</strong>
           <span>
             {valuationNote ??
-              "Only the canonical single-entry EQ-A golden fixture is valued in G0 baseline. Reset to Golden Case to inspect INR 3,700 / 3,630 / 70."}
+              (mode === "live"
+                ? "Valuation requires fresh dated provider marks for all open ledger positions. Missing or stale marks are never replaced with invented values."
+                : "Only the canonical single-entry EQ-A golden fixture is valued offline. Reset to Golden Case to inspect INR 3,700 / 3,630 / 70.")}
           </span>
         </div>
       )}
@@ -225,18 +285,40 @@ export default function PortfolioPage() {
             <div className="grid-2">
               <div className="field">
                 <label htmlFor="tx-instrument">Instrument</label>
-                <select
-                  id="tx-instrument"
-                  className="select"
-                  value={instrumentId}
-                  onChange={(e) => setInstrumentId(e.target.value)}
-                >
-                  {DEMO_INSTRUMENTS.map((i) => (
-                    <option key={i.instrument_id} value={i.instrument_id}>
-                      {i.instrument_id} ({formatInr(i.latest_price_inr)})
-                    </option>
-                  ))}
-                </select>
+                {mode === "live" && health?.data_provider === "upstox" ? (
+                  <>
+                    <input
+                      id="tx-instrument"
+                      list="tx-instrument-options"
+                      className="input mono"
+                      value={instrumentId}
+                      onChange={(e) => setInstrumentId(e.target.value)}
+                      placeholder="eq:NSE:INE002A01018"
+                      required
+                    />
+                    <datalist id="tx-instrument-options">
+                      {instruments.slice(0, 300).map((i) => (
+                        <option key={i.instrument_id} value={i.instrument_id}>
+                          {i.name}
+                        </option>
+                      ))}
+                    </datalist>
+                  </>
+                ) : (
+                  <select
+                    id="tx-instrument"
+                    className="select"
+                    value={instrumentId}
+                    onChange={(e) => setInstrumentId(e.target.value)}
+                  >
+                    <option value="">Select an instrument</option>
+                    {instruments.map((i) => (
+                      <option key={i.instrument_id} value={i.instrument_id}>
+                        {i.instrument_id} ({formatInr(i.latest_price_inr)})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div className="field">
@@ -260,6 +342,7 @@ export default function PortfolioPage() {
                 <input
                   id="tx-qty"
                   className="input tabular"
+                  inputMode="decimal"
                   value={quantity}
                   onChange={(e) => setQuantity(e.target.value)}
                   required
@@ -270,6 +353,7 @@ export default function PortfolioPage() {
                 <input
                   id="tx-price"
                   className="input tabular"
+                  inputMode="decimal"
                   value={priceInr}
                   onChange={(e) => setPriceInr(e.target.value)}
                   required
@@ -280,6 +364,7 @@ export default function PortfolioPage() {
                 <input
                   id="tx-fees"
                   className="input tabular"
+                  inputMode="decimal"
                   value={feesInr}
                   onChange={(e) => setFeesInr(e.target.value)}
                   required
@@ -310,9 +395,11 @@ export default function PortfolioPage() {
               </div>
             )}
 
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
-              {submitting ? "Recording…" : "Record Transaction"}
-            </button>
+            <div className="row" style={{ justifyContent: "flex-end", paddingTop: 4 }}>
+              <button type="submit" className="btn btn-primary" disabled={submitting}>
+                {submitting ? "Recording…" : "Record Transaction"}
+              </button>
+            </div>
           </form>
         </section>
 
@@ -323,7 +410,7 @@ export default function PortfolioPage() {
               Your actual fills are never overwritten by research report revisions.
             </p>
           </div>
-          <div className="banner banner-info">
+          {mode === "demo" ? <div className="banner banner-info">
             <strong>Planned Golden Allocation</strong>
             <span>
               EQ-A × 4 (INR 3,600 + INR 10 fee) + EQ-D × 1 (INR 1,200 + INR 10 fee) = INR 4,820.00 · Cash left INR
@@ -336,7 +423,7 @@ export default function PortfolioPage() {
             >
               Inspect Golden Report →
             </Link>
-          </div>
+          </div> : <p className="small muted">Recorded transactions are valued using dated provider marks. Open the associated research session to compare its allocation.</p>}
           <div className="table-wrap">
             <table>
               <thead>
@@ -350,13 +437,13 @@ export default function PortfolioPage() {
                   <td>Recorded entries</td>
                   <td className="num">{entries.length}</td>
                 </tr>
-                <tr>
+                {mode === "demo" && <tr>
                   <td>Golden mark (EQ-A)</td>
                   <td className="num">INR 925.00 (synthetic)</td>
-                </tr>
+                </tr>}
                 <tr>
                   <td>Valuation authority</td>
-                  <td className="num">Backend / Fixture</td>
+                  <td className="num">{valuation?.synthetic === false ? "Backend / Provider" : "Backend / Synthetic"}</td>
                 </tr>
               </tbody>
             </table>

@@ -28,7 +28,7 @@ export interface DemoInstrumentMeta {
   unit_label: string;
   lot_size: string;
   minimum_purchase_inr: string | null;
-  status: "ok" | "stale";
+  status: "ok" | "stale" | "missing";
   sector: string;
   change_label: string;
   change_dir: "up" | "down" | "flat";

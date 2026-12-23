@@ -19,15 +19,17 @@ export default function HistoryPage() {
 
   return (
     <div className="content-narrow stack-lg">
-      <div className="row-between">
-        <div>
+      <div className="page-header">
+        <div className="page-header-copy">
           <h1>Session History</h1>
           <p className="small muted">Search saved research sessions and resume conversations or reports.</p>
         </div>
-        <Link href="/" className="btn btn-primary btn-sm">
-          <IconPlus size={14} />
-          <span>New Research</span>
-        </Link>
+        <div className="page-actions">
+          <Link href="/research" className="btn btn-primary btn-sm">
+            <IconPlus size={14} />
+            <span>New Research</span>
+          </Link>
+        </div>
       </div>
 
       <div style={{ position: "relative" }}>
@@ -49,7 +51,9 @@ export default function HistoryPage() {
       <section className="card stack" aria-label="Saved research sessions">
         {filtered.length === 0 ? (
           <p className="muted small" style={{ textAlign: "center", padding: 20 }}>
-            No saved sessions match your search.
+            {sessions.length === 0
+              ? "No saved research sessions yet. Start a new research request to begin."
+              : "No saved sessions match your search."}
           </p>
         ) : (
           <div className="stack" style={{ gap: 8 }}>

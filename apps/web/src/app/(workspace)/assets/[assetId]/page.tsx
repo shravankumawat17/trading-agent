@@ -9,7 +9,7 @@ import type { AssetSeries, AssetType, CandidateDecision } from "@/api/client-wra
 import { AssetChart } from "@/components/charts/AssetChart";
 import { Badge } from "@/components/ui/Badge";
 import { demoAdapter } from "@/lib/demo-adapter";
-import { DEMO_EVIDENCE, DEMO_INSTRUMENTS } from "@/lib/demo-fixtures";
+import { DEMO_EVIDENCE } from "@/lib/demo-fixtures";
 import {
   ASSET_TYPE_LABELS,
   candidateStatusMeta,
@@ -19,6 +19,7 @@ import {
   isFundAsset,
 } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace-context";
+import { useInstruments } from "@/lib/use-instruments";
 
 type TabId = "overview" | "metrics" | "peers" | "evidence";
 
@@ -28,24 +29,40 @@ export default function AssetWorkspacePage() {
   const assetId = decodeURIComponent(params.assetId);
   const runId = searchParams.get("runId");
   const { mode } = useWorkspace();
+  const instruments = useInstruments();
 
   const [series, setSeries] = useState<AssetSeries | null>(null);
   const [decision, setDecision] = useState<CandidateDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>("overview");
   const [universeFilter, setUniverseFilter] = useState<"all" | AssetType>("all");
+  const [watchlistQuery, setWatchlistQuery] = useState("");
+  const [watchlistPage, setWatchlistPage] = useState(1);
+  const WATCHLIST_PAGE_SIZE = 25;
 
   const meta = useMemo(
-    () => DEMO_INSTRUMENTS.find((i) => i.instrument_id === assetId) ?? null,
-    [assetId],
+    () => instruments.find((i) => i.instrument_id === assetId) ?? null,
+    [assetId, instruments],
   );
 
+  const filteredUniverseAll = useMemo(() => {
+    const q = watchlistQuery.trim().toLowerCase();
+    return instruments.filter((i) => {
+      if (universeFilter !== "all" && i.asset_type !== universeFilter) return false;
+      if (q && !i.instrument_id.toLowerCase().includes(q) && !(i.name ?? "").toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [universeFilter, instruments, watchlistQuery]);
+
+  const watchlistTotalPages = Math.max(1, Math.ceil(filteredUniverseAll.length / WATCHLIST_PAGE_SIZE));
+  const watchlistCurrentPage = Math.min(watchlistPage, watchlistTotalPages);
   const filteredUniverse = useMemo(
     () =>
-      universeFilter === "all"
-        ? DEMO_INSTRUMENTS
-        : DEMO_INSTRUMENTS.filter((i) => i.asset_type === universeFilter),
-    [universeFilter],
+      filteredUniverseAll.slice(
+        (watchlistCurrentPage - 1) * WATCHLIST_PAGE_SIZE,
+        watchlistCurrentPage * WATCHLIST_PAGE_SIZE,
+      ),
+    [filteredUniverseAll, watchlistCurrentPage],
   );
 
   const loadAsset = useCallback(async () => {
@@ -92,27 +109,34 @@ export default function AssetWorkspacePage() {
     loadAsset();
   }, [loadAsset]);
 
-  const evidence = DEMO_EVIDENCE[`evidence-${assetId}`];
+  const evidence = mode === "demo" ? DEMO_EVIDENCE[`evidence-${assetId}`] : undefined;
   const decisionMeta = decision ? candidateStatusMeta(decision.status) : null;
   const peers = useMemo(
-    () => DEMO_INSTRUMENTS.filter((i) => meta && i.asset_type === meta.asset_type && i.instrument_id !== assetId),
-    [assetId, meta],
+    () =>
+      instruments
+        .filter((i) => meta && i.asset_type === meta.asset_type && i.instrument_id !== assetId)
+        .slice(0, 50),
+    [assetId, meta, instruments],
   );
 
   return (
     <div className="stack-lg">
-      <div className="row-between">
-        <div>
-          <h1>{assetId}</h1>
+      <div className="page-header">
+        <div className="page-header-copy">
+          <h1>{meta?.name ?? assetId}</h1>
           <p className="small muted">
-            {meta ? `${ASSET_TYPE_LABELS[meta.asset_type]} · ${meta.sector}` : "Synthetic instrument"} ·{" "}
-            {series ? `As of ${formatTimestamp(series.as_of)}` : "Loading series…"}
+            {meta
+              ? `${ASSET_TYPE_LABELS[meta.asset_type]} · ${meta.sector}`
+              : mode === "live"
+                ? "Live catalog instrument"
+                : "Synthetic instrument"}{" "}
+            · {series ? `As of ${formatTimestamp(series.as_of)}` : "Loading series…"}
           </p>
         </div>
-        <div className="row">
+        <div className="page-actions">
           {meta && (
-            <span className="tabular" style={{ fontSize: 22, fontWeight: 700 }}>
-              {formatInr(meta.latest_price_inr)}
+            <span className="tabular display-font" style={{ fontSize: 26, fontWeight: 500, letterSpacing: "-0.025em", marginRight: 4 }}>
+              {meta.latest_price_inr ? formatInr(meta.latest_price_inr) : "Quote unavailable"}
             </span>
           )}
           {meta && (
@@ -141,7 +165,7 @@ export default function AssetWorkspacePage() {
       <div className="filter-pills" role="tablist" aria-label="Filter fixture universe by asset family">
         {(
           [
-            ["all", `All fixture instruments (${DEMO_INSTRUMENTS.length})`],
+            ["all", `All instruments (${instruments.length})`],
             ["equity", "Equities"],
             ["etf", "ETFs"],
             ["open_end_fund", "Mutual Funds"],
@@ -224,11 +248,28 @@ export default function AssetWorkspacePage() {
                   <span>{error}</span>
                 </div>
               ) : series ? (
-                <AssetChart series={series} />
+                <>
+                  <div className="row-between">
+                    <span className="small muted">
+                      {series.synthetic
+                        ? "Synthetic fixture series (not live market data)"
+                        : "Authoritative daily OHLC history via Upstox (read-only)"}
+                    </span>
+                    <Badge
+                      label={series.synthetic ? "Synthetic" : "Upstox OHLC"}
+                      tone={series.synthetic ? "warning" : "positive"}
+                    />
+                  </div>
+                  <AssetChart series={series} />
+                </>
               ) : (
                 <div className="banner banner-info">
                   <strong>No series returned for {assetId}</strong>
-                  <span>Try selecting one of the 9 canonical fixture instruments on the right.</span>
+                  <span>
+                    {mode === "live"
+                      ? "Historical observations are unavailable for this instrument under the active provider."
+                      : "Try selecting one of the canonical synthetic instruments on the right."}
+                  </span>
                 </div>
               )}
             </section>
@@ -236,47 +277,59 @@ export default function AssetWorkspacePage() {
 
           {activeTab === "metrics" && meta && (
             <div className="stack-lg">
-              <section className="card stack">
-                <h2>Instrument Metrics</h2>
-                <div className="grid-3">
-                  {meta.metrics.map((m) => (
-                    <div key={m.label} className="kpi">
-                      <span className="kpi-label">{m.label}</span>
-                      <span className="kpi-value" style={{ fontSize: 16 }}>
-                        {m.value}
-                      </span>
-                      {m.hint && <span className="small muted">{m.hint}</span>}
+              {meta.metrics.length === 0 ? (
+                <section className="card stack">
+                  <h2>Instrument Metrics &amp; Thesis</h2>
+                  <p className="small muted">
+                    Fundamental ratios, sector classification, and thesis commentary are not bundled in the live Upstox
+                    quote/history path. Open a published research run report to inspect verified candidate findings.
+                  </p>
+                </section>
+              ) : (
+                <>
+                  <section className="card stack">
+                    <h2>Instrument Metrics</h2>
+                    <div className="grid-3">
+                      {meta.metrics.map((m) => (
+                        <div key={m.label} className="kpi">
+                          <span className="kpi-label">{m.label}</span>
+                          <span className="kpi-value" style={{ fontSize: 16 }}>
+                            {m.value}
+                          </span>
+                          {m.hint && <span className="small muted">{m.hint}</span>}
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              </section>
+                  </section>
 
-              <section className="card stack">
-                <h2>Research Thesis &amp; Invalidation</h2>
-                <p>{meta.thesis}</p>
-                <div className="grid-2" style={{ marginTop: 6 }}>
-                  <div className="stack" style={{ gap: 6 }}>
-                    <h3>Key Risks</h3>
-                    <ul style={{ margin: 0, paddingLeft: 18 }} className="small muted">
-                      {meta.risks.map((r) => (
-                        <li key={r}>{r}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <div className="stack" style={{ gap: 6 }}>
-                    <h3>Catalysts &amp; Data Milestones</h3>
-                    <ul style={{ margin: 0, paddingLeft: 18 }} className="small muted">
-                      {meta.catalysts.map((c) => (
-                        <li key={c}>{c}</li>
-                      ))}
-                    </ul>
-                  </div>
-                </div>
-                <div className="banner banner-warning" style={{ marginTop: 4 }}>
-                  <strong>Invalidation point</strong>
-                  <span>{meta.invalidation}</span>
-                </div>
-              </section>
+                  <section className="card stack">
+                    <h2>Research Thesis &amp; Invalidation</h2>
+                    <p>{meta.thesis}</p>
+                    <div className="grid-2" style={{ marginTop: 6 }}>
+                      <div className="stack" style={{ gap: 6 }}>
+                        <h3>Key Risks</h3>
+                        <ul style={{ margin: 0, paddingLeft: 18 }} className="small muted">
+                          {meta.risks.map((r) => (
+                            <li key={r}>{r}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div className="stack" style={{ gap: 6 }}>
+                        <h3>Catalysts &amp; Data Milestones</h3>
+                        <ul style={{ margin: 0, paddingLeft: 18 }} className="small muted">
+                          {meta.catalysts.map((c) => (
+                            <li key={c}>{c}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                    <div className="banner banner-warning" style={{ marginTop: 4 }}>
+                      <strong>Invalidation point</strong>
+                      <span>{meta.invalidation}</span>
+                    </div>
+                  </section>
+                </>
+              )}
             </div>
           )}
 
@@ -370,12 +423,26 @@ export default function AssetWorkspacePage() {
 
         <aside className="card card-tight stack" aria-label="Fixture universe watchlist">
           <div className="row-between">
-            <h2 style={{ fontSize: 14 }}>Fixture Watchlist</h2>
-            <Badge label="Synthetic (9)" tone="neutral" />
+            <h2 style={{ fontSize: 14 }}>Instrument universe</h2>
+            <Badge label={mode === "demo" ? "Synthetic" : "Provider catalog"} tone="neutral" />
           </div>
           <p className="small muted">
-            Canonical G0 synthetic universe only — does not claim live exchange listings.
+            {mode === "demo"
+              ? "Canonical synthetic examples"
+              : `${filteredUniverseAll.length.toLocaleString("en-IN")} authorized NSE/BSE identities. Quotes load on demand.`}
           </p>
+          <input
+            type="search"
+            className="input"
+            value={watchlistQuery}
+            onChange={(e) => {
+              setWatchlistQuery(e.target.value);
+              setWatchlistPage(1);
+            }}
+            placeholder="Search all stocks by name or ISIN…"
+            aria-label="Search instrument universe"
+            style={{ minHeight: 32, fontSize: 12.5 }}
+          />
           <div className="stack" style={{ gap: 4 }}>
             {filteredUniverse.map((inst) => {
               const active = inst.instrument_id === assetId;
@@ -392,14 +459,14 @@ export default function AssetWorkspacePage() {
                     borderRadius: "var(--radius-sm)",
                     background: active ? "var(--accent-soft)" : "transparent",
                     color: active ? "var(--accent)" : "var(--text-primary)",
-                    border: active ? "1px solid var(--accent)" : "1px solid transparent",
+                    border: active ? "1px solid var(--accent-border)" : "1px solid transparent",
                     textDecoration: "none",
                   }}
                 >
                   <div className="stack" style={{ gap: 1 }}>
                     <strong style={{ fontSize: 13 }}>{inst.instrument_id}</strong>
                     <span className="small muted" style={{ fontSize: 11 }}>
-                      {ASSET_TYPE_LABELS[inst.asset_type]}
+                      {inst.name && inst.name !== inst.instrument_id ? inst.name : ASSET_TYPE_LABELS[inst.asset_type]}
                     </span>
                   </div>
                   <div className="stack" style={{ gap: 1, alignItems: "flex-end" }}>
@@ -417,6 +484,29 @@ export default function AssetWorkspacePage() {
               );
             })}
           </div>
+          {watchlistTotalPages > 1 && (
+            <div className="row-between" style={{ paddingTop: 6, borderTop: "1px solid var(--border)" }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={watchlistCurrentPage <= 1}
+                onClick={() => setWatchlistPage((p) => Math.max(1, p - 1))}
+              >
+                Prev
+              </button>
+              <span className="small muted tabular">
+                {watchlistCurrentPage.toLocaleString("en-IN")} / {watchlistTotalPages.toLocaleString("en-IN")}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={watchlistCurrentPage >= watchlistTotalPages}
+                onClick={() => setWatchlistPage((p) => Math.min(watchlistTotalPages, p + 1))}
+              >
+                Next
+              </button>
+            </div>
+          )}
         </aside>
       </div>
     </div>

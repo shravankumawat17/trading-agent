@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
 import time
 from decimal import Decimal
 
@@ -34,6 +35,7 @@ from research_app.engine.queue import BudgetDelta, StaleFenceError
 from research_app.engine.supervisor import deterministic_fan_in
 from research_app.evidence.verifier import verify_report_draft
 from research_app.models.gateway import ModelGateway, ModelGatewayError, gateway_from_environment
+from research_app.models.research import analyze_snapshot, research_context, select_research_gateway
 from research_app.portfolio.calculations.ledger import allocate_capital
 from research_app.reports.publisher import publish_report
 from research_app.runtime.service import IntegratedService, utc_now
@@ -57,16 +59,52 @@ def _process_pending_followups(service: IntegratedService, gateway: ModelGateway
         session_id = payload["session_id"]
         user_text = payload["text"]
         report = service.get_report(run_id, version=1)
+        now = utc_now()
+        # Refuse to forward live/non-synthetic report context to an unverified hosted model gateway.
+        model_provider = os.getenv("MODEL_PROVIDER", "fake")
+        if report is not None and not report.synthetic and model_provider != "fake":
+            service.append_message(
+                session_id=session_id,
+                role="assistant",
+                text="Follow-up blocked: hosted model processing is disabled for live Upstox market data under current rights policy.",
+                child_run_id=run_id,
+                report_version=report.version,
+                status="blocked",
+                synthetic=True,
+                now=now,
+            )
+            payload["status"] = "BLOCKED"
+            service.repo.append_event(
+                owner_id=service.owner_id,
+                run_id=run_id,
+                event_type="followup.blocked",
+                payload={"message_id": payload["message_id"], "reason": "HOSTED_MODEL_RIGHTS_POLICY"},
+                now=now,
+            )
+            service.put_stage_artifact(run_id, row["artifact_key"], payload, now)
+            handled += 1
+            continue
         context_summary = (
             f"Run {run_id} outcome={report.outcome}, "
             f"candidates={[f'{c.instrument_id}:{c.status}({c.reason_code})' for c in report.candidates]}"
             if report
             else f"Run {run_id} (report not yet published)"
         )
-        prompt = f"User follow-up: {user_text}\nAuthoritative synthetic context: {context_summary}"
-        now = utc_now()
+        prompt_label = (
+            "Authoritative synthetic context" if (report is None or report.synthetic) else "Authoritative context"
+        )
+        prompt = f"User follow-up: {user_text}\n{prompt_label}: {context_summary}"
         try:
-            model_res, usage = gateway.generate(prompt)
+            from research_app.models.gateway import LocalModelGateway, NvidiaModelGateway
+
+            snap_raw = service.get_stage_artifact(run_id, "snapshot")
+            selected = LocalModelGateway() if isinstance(gateway, NvidiaModelGateway) else gateway
+            if snap_raw and report:
+                snapshot = DatasetSnapshot.model_validate(snap_raw)
+                context, _ = research_context(snapshot, report.candidates, report.allocation)
+                selected = select_research_gateway(selected, snapshot)
+                prompt = f"Answer only from supplied evidence. Cite evidence IDs and state uncertainty.\nQuestion: {user_text}\nEvidence: {context}"
+            model_res, usage = selected.generate(prompt)
             reply_text = (
                 f"{model_res.summary} "
                 f"(provider={usage.provider}, model={usage.model}, tokens={usage.tokens}). "
@@ -160,7 +198,22 @@ def run_worker_tick(
         try:
             if lease.task_type == "snapshot":
                 service.queue.advance_stage(run_id=run_id, stage=Stage.SNAPSHOT, now=utc_now())
-                snapshot = service.fixture_data.snapshot(request)
+                from research_app.runtime.market_data import worker_snapshot
+
+                heartbeat_stop = threading.Event()
+
+                def maintain_snapshot_lease(stop=heartbeat_stop, claimed=lease):
+                    while not stop.wait(max(1, lease_seconds / 3)):
+                        if not service.queue.heartbeat(claimed, utc_now(), extend_seconds=lease_seconds):
+                            return
+
+                heartbeat_thread = threading.Thread(target=maintain_snapshot_lease, daemon=True)
+                heartbeat_thread.start()
+                try:
+                    snapshot = worker_snapshot(request, service.fixture_data)
+                finally:
+                    heartbeat_stop.set()
+                    heartbeat_thread.join()
                 service.save_evidence_for_snapshot(run_id, snapshot.observations)
                 service.put_stage_artifact(run_id, "snapshot", snapshot.model_dump(mode="json"), utc_now())
                 service.queue.complete_task(
@@ -197,9 +250,22 @@ def run_worker_tick(
                 snapshot = DatasetSnapshot.model_validate(snap_raw)
                 candidates = [CandidateDecision.model_validate(c) for c in cand_raw["items"]]
                 allocation = allocate_capital(candidates, request)
-                model_res, usage = model_svc.generate(
-                    f"Summarize INR {request.capital_inr} synthetic research run ({len(candidates)} candidates)."
-                )
+                model_stop = threading.Event()
+
+                def maintain_model_lease(stop=model_stop, claimed=lease):
+                    while not stop.wait(max(1, lease_seconds / 3)):
+                        if not service.queue.heartbeat(claimed, utc_now(), extend_seconds=lease_seconds):
+                            return
+
+                model_heartbeat = threading.Thread(target=maintain_model_lease, daemon=True)
+                model_heartbeat.start()
+                try:
+                    model_res, usage, model_claim = analyze_snapshot(
+                        model_svc, snapshot, candidates, allocation, request
+                    )
+                finally:
+                    model_stop.set()
+                    model_heartbeat.join()
                 allowed_evidence = {obs.evidence.evidence_id for obs in snapshot.observations}
                 worker_results = [
                     WorkerResult(
@@ -225,7 +291,7 @@ def run_worker_tick(
                 )
                 service.queue.advance_stage(run_id=run_id, stage=Stage.VERIFY, now=utc_now())
                 has_eligible = any(c.eligible for c in candidates)
-                outcome = "FIXTURE" if has_eligible else "NO_ELIGIBLE"
+                outcome = ("FIXTURE" if snapshot.synthetic else "RANKED") if has_eligible else "NO_ELIGIBLE"
                 report = ResearchReport(
                     run_id=run_id,
                     version=1,
@@ -233,9 +299,18 @@ def run_worker_tick(
                     outcome=outcome,
                     candidates=candidates,
                     allocation=allocation,
-                    claims=list(fan_in.claims),
-                    limitations=[f"{model_res.summary} (provider={usage.provider})"],
-                    synthetic=True,
+                    claims=[model_claim, *fan_in.claims],
+                    limitations=[
+                        f"Research narrative generated by {usage.provider}/{usage.model}; interpretive text is not independently fact-checked."
+                    ]
+                    + (
+                        []
+                        if snapshot.synthetic
+                        else [
+                            "Broad discovery uses batched cash-market quotes. Daily history is acquired for at most 20 affordable instruments in canonical ID order. Ranking currently uses deterministic rules, not validated return forecasts. Fund NAV and sector classification require additional sources."
+                        ]
+                    ),
+                    synthetic=snapshot.synthetic or model_res.synthetic,
                 )
                 verification = verify_report_draft(request=request, snapshot=snapshot, report=report)
                 service.queue.complete_task(
@@ -269,11 +344,23 @@ def run_worker_tick(
                 now=utc_now(),
             )
         except Exception as exc:  # noqa: BLE001 — isolate worker task failures into durable RETRY_WAIT/FAILED state
+            msg = str(exc)
+            non_retryable = any(
+                marker in msg
+                for marker in (
+                    "Unsupported DATA_PROVIDER",
+                    "UPSTOX_OWNER_CONSENT",
+                    "authorization required",
+                    "does not support fund NAV",
+                    "Sector filtering is not supported",
+                    "missing or unsupported",
+                )
+            )
             service.queue.fail_task(
                 lease,
-                error_code="WORKER_TASK_ERROR",
-                error_message=str(exc),
-                retryable=True,
+                error_code="CONFIG_OR_UNSUPPORTED_ERROR" if non_retryable else "WORKER_TASK_ERROR",
+                error_message=msg,
+                retryable=not non_retryable,
                 now=utc_now(),
             )
 
@@ -282,6 +369,9 @@ def run_worker_tick(
 
 
 def main(argv: list[str] | None = None) -> int:
+    from research_app.ingestion.upstox_auth import load_ignored_env_file
+
+    load_ignored_env_file()
     parser = argparse.ArgumentParser(description="RupeeLens durable PostgreSQL research worker")
     parser.add_argument("--once", action="store_true", help="Run one polling tick and exit")
     parser.add_argument("--poll-interval", type=float, default=0.5, help="Seconds between idle polls")

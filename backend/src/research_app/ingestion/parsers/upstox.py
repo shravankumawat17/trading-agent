@@ -139,6 +139,7 @@ def parse_upstox_candles(
     retrieved_at: Any,
     source_id: str = "upstox",
     adjustment_basis: str = "raw",
+    newest_first: bool | None = False,
 ) -> ParseResult:
     """Parse Upstox historical V3 candle arrays ``[ts, o, h, l, c, v, oi?]``."""
 
@@ -177,7 +178,12 @@ def parse_upstox_candles(
             else:
                 raise MalformedPayloadError("Candle row must be an array or object")
             timestamp = parse_aware_datetime(timestamp_raw, field="timestamp")
-            if previous_timestamp is not None and timestamp <= previous_timestamp:
+            if newest_first is None and previous_timestamp is not None and timestamp != previous_timestamp:
+                newest_first = timestamp < previous_timestamp
+            out_of_order = previous_timestamp is not None and (
+                timestamp >= previous_timestamp if newest_first else timestamp <= previous_timestamp
+            )
+            if out_of_order:
                 code = "DUPLICATE_CANDLE_TIMESTAMP" if timestamp == previous_timestamp else "CANDLE_OUT_OF_ORDER"
                 result.quarantined.append(
                     quarantine(
@@ -301,7 +307,7 @@ def parse_upstox_quotes(
                 )
             )
             continue
-        instrument_id = instrument_id_by_key.get(key)
+        instrument_id = instrument_id_by_key.get(key) or instrument_id_by_key.get(raw.get("instrument_token", ""))
         if instrument_id is None:
             result.quarantined.append(
                 quarantine(
@@ -317,7 +323,12 @@ def parse_upstox_quotes(
             last_price = parse_decimal(raw.get("last_price"), field="last_price")
             if last_price <= 0:
                 raise MalformedPayloadError("last_price must be positive")
-            observed_raw = raw.get("timestamp", raw.get("last_trade_time"))
+            # Quote timestamp is the response-generation time. Freshness and research
+            # cutoff must use the last actual trade when the provider supplies it.
+            last_trade = raw.get("last_trade_time")
+            observed_raw = last_trade if last_trade is not None and last_trade != "" else raw.get("timestamp")
+            if isinstance(observed_raw, str) and observed_raw.lstrip("-").isdigit():
+                observed_raw = int(observed_raw)
             flags: list[str] = []
             if observed_raw is None:
                 observed_at = retrieved
@@ -328,6 +339,8 @@ def parse_upstox_quotes(
             if raw.get("volume") is not None:
                 volume = parse_decimal(raw.get("volume"), field="volume", allow_negative=False)
             open_, high, low, close = _validate_optional_ohlc(raw, source_id=source_id, locator=locator, result=result)
+            if raw.get("ohlc") is not None and not isinstance(raw.get("ohlc"), dict):
+                flags.append("OHLC_DROPPED")
             result.records.append(
                 NormalizedQuote(
                     instrument_id=instrument_id,

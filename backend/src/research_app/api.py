@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from datetime import timedelta
 from decimal import Decimal
+from html import escape
 from typing import Any
 from uuid import uuid4
 
@@ -42,6 +43,7 @@ from .fixtures import FIXTURE_INSTRUMENTS, FixtureClock, FixtureData, FixtureMod
 from .ingestion.upstox_auth import UpstoxAuthError, UpstoxAuthManager, load_ignored_env_file
 from .portfolio.calculations.ledger import value_portfolio_ledger
 from .portfolio.repository import IdempotencyConflictError
+from .runtime.market_data import auth_manager
 from .runtime.service import IntegratedService
 
 ERRORS = {
@@ -60,7 +62,7 @@ def create_app(
     upstox_auth: UpstoxAuthManager | None = None,
 ) -> FastAPI:
     load_ignored_env_file()
-    auth_mgr = upstox_auth or UpstoxAuthManager()
+    auth_mgr = upstox_auth or auth_manager()
     effective_db_url = database_url if database_url is not None else os.getenv("DATABASE_URL")
     if seed_golden is None:
         seed_golden = os.getenv("SEED_GOLDEN_FIXTURE", "0") == "1"
@@ -135,12 +137,15 @@ def create_app(
 
     @app.get("/health")
     def health():
+        upstox_st = auth_mgr.status() if os.getenv("DATA_PROVIDER") == "upstox" else None
         return {
             "status": "ok",
             "mode": "integrated_postgres" if pg_service else "synthetic_fixture",
             "persistence": "postgresql" if pg_service else "memory",
             "model_provider": os.getenv("MODEL_PROVIDER", "fake"),
-            "data_provider": "synthetic_fixture",
+            "data_provider": os.getenv("DATA_PROVIDER", "synthetic"),
+            "owner_consent": os.getenv("UPSTOX_OWNER_CONSENT") == "1",
+            "upstox_status": upstox_st["status"] if upstox_st else None,
             "worker_required": bool(pg_service),
         }
 
@@ -365,7 +370,10 @@ def create_app(
     @app.get("/api/v1/instruments")
     def list_instruments() -> dict[str, Any]:
         if pg_service:
-            return {"items": pg_service.list_instruments()}
+            try:
+                return {"items": pg_service.list_instruments()}
+            except ValueError as exc:
+                raise HTTPException(503, str(exc)) from exc
         now = clock.now()
         items = []
         for ident, price, active, asset_type in FIXTURE_INSTRUMENTS:
@@ -402,9 +410,12 @@ def create_app(
     @app.get("/api/v1/assets/{asset_id}/series", response_model=AssetSeries, responses=ERRORS)
     def asset_series(asset_id: str):
         if pg_service:
-            ser = pg_service.get_asset_series(asset_id)
+            try:
+                ser = pg_service.get_asset_series(asset_id)
+            except ValueError as exc:
+                raise HTTPException(503, str(exc)) from exc
             if ser is None:
-                raise HTTPException(404, "Unknown synthetic instrument")
+                raise HTTPException(404, "Unknown instrument")
             return ser
         prices = {ident: price for ident, price, _, _ in FIXTURE_INSTRUMENTS}
         if asset_id not in prices:
@@ -499,6 +510,8 @@ def create_app(
                 return pg_service.portfolio_summary(portfolio_id)
             except KeyError as exc:
                 raise HTTPException(404, "Portfolio not found") from exc
+            except ValueError as exc:
+                raise HTTPException(503, str(exc)) from exc
         if portfolio_id not in entries:
             raise HTTPException(404, "Portfolio not found")
         ledger = [item.entry for item in entries[portfolio_id]]
@@ -581,8 +594,8 @@ def create_app(
                 content=(
                     "<!doctype html><html><body style='font-family:system-ui;padding:32px'>"
                     "<h1>Upstox Authorization Failed</h1>"
-                    f"<p>Code: <code>{exc.code}</code></p>"
-                    f"<p>{exc.message}</p>"
+                    f"<p>Code: <code>{escape(exc.code)}</code></p>"
+                    f"<p>{escape(exc.message)}</p>"
                     "<p>Return to Settings to try again.</p>"
                     "</body></html>"
                 ),

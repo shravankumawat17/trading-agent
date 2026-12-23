@@ -341,6 +341,7 @@ class UpstoxAdapter:
                 interval=parsed_interval,
                 source_url=url,
                 retrieved_at=retrieved,
+                newest_first=None,
                 source_id="upstox",
                 adjustment_basis="raw",
             )

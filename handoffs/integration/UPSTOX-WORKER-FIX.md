@@ -1,0 +1,9 @@
+# Upstox worker connection
+
+The worker snapshot stage now selects the provider using DATA_PROVIDER. Default synthetic mode preserves offline use. Upstox mode requires DATA_PROVIDER=upstox, UPSTOX_OWNER_CONSENT=1 and an authorized server-side token. API and worker share the repository-local ignored .local/upstox/token.json store by default. UPSTOX_TOKEN_STORE can point both processes to the same ignored file when using different worktrees. UPSTOX_ENV_FILE selects the owner's ignored configuration.
+
+Current live acquisition supports 1–20 explicit canonical instrument IDs for equities, ETFs and commodity ETFs. It acquires the instrument master, daily history and quotes through the existing rights-enforcing adapter, stores raw source artifacts locally and passes normalized observations into the actual worker snapshot and quant stages. Unsupported fund NAV, sector filtering, unknown instrument IDs and authorization/provider failures produce errors instead of synthetic fallback. Universe-wide discovery remains unimplemented in this path.
+
+The callback escapes untrusted error text before rendering HTML. Tokens persist locally for API/worker use. A rotated secret and manual OAuth login or authorized Analytics Token are still required for live testing.
+
+Verification executed: integration and DATA suites, 65 passed, one existing Starlette deprecation warning. New regressions cover adapter observations entering the snapshot, refusal to silently use fixtures in selected live mode, and callback error HTML escaping. No live Upstox request or browser-to-live-provider run was performed. No full PostgreSQL worker acceptance was run for this change. Existing instrument chart and portfolio mark services still have fixture-specific code and require further live-data integration before full live product readiness.

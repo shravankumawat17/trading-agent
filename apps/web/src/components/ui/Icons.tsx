@@ -14,7 +14,7 @@ function Base({ size = 16, children, ...props }: IconProps & { children: React.R
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.75}
+      strokeWidth={1.7}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -29,6 +29,34 @@ export function IconPlus(props: IconProps) {
   return (
     <Base {...props}>
       <path d="M12 5v14M5 12h14" />
+    </Base>
+  );
+}
+
+export function IconGrid(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+    </Base>
+  );
+}
+
+export function IconHome(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M3 10.5 12 3l9 7.5" />
+      <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5" />
+    </Base>
+  );
+}
+
+export function IconSliders(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4" />
     </Base>
   );
 }
@@ -112,10 +140,26 @@ export function IconArrowRight(props: IconProps) {
   );
 }
 
+export function IconArrowDown(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M12 5v14M6 13l6 6 6-6" />
+    </Base>
+  );
+}
+
 export function IconArrowUp(props: IconProps) {
   return (
     <Base {...props}>
       <path d="M12 19V5M6 11l6-6 6 6" />
+    </Base>
+  );
+}
+
+export function IconArrowUpRight(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M7 17 17 7M8 7h9v9" />
     </Base>
   );
 }
@@ -210,6 +254,51 @@ export function IconChevronRight(props: IconProps) {
   return (
     <Base {...props}>
       <path d="m9 6 6 6-6 6" />
+    </Base>
+  );
+}
+
+export function IconChevronDown(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="m6 9 6 6 6-6" />
+    </Base>
+  );
+}
+
+export function IconLayers(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="m12 2 9 5-9 5-9-5 9-5Z" />
+      <path d="m3 12 9 5 9-5" />
+      <path d="m3 17 9 5 9-5" />
+    </Base>
+  );
+}
+
+export function IconPanelLeft(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+    </Base>
+  );
+}
+
+export function IconCpu(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+      <path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" />
+    </Base>
+  );
+}
+
+export function IconClock(props: IconProps) {
+  return (
+    <Base {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
     </Base>
   );
 }

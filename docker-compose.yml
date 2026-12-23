@@ -1,7 +1,7 @@
 # Private self-hosted stack for RupeeLens (binds loopback 127.0.0.1 by default).
 # Usage:
 #   cp .env.example .env
-#   docker compose up --build
+#   docker compose up --build -d
 
 services:
   postgres:
@@ -19,22 +19,63 @@ services:
       timeout: 5s
       retries: 5
 
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rupeelens}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rupeelens}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
     restart: unless-stopped
-    environment:
-      SEED_GOLDEN_FIXTURE: ${SEED_GOLDEN_FIXTURE:-1}
-      MODEL_PROVIDER: ${MODEL_PROVIDER:-fake}
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rupeelens}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rupeelens}
+    environment: &backend_env
+      SEED_GOLDEN_FIXTURE: ${SEED_GOLDEN_FIXTURE:-0}
+      DATA_PROVIDER: ${DATA_PROVIDER:-synthetic}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-nvidia}
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
-      NVIDIA_MODEL: ${NVIDIA_MODEL:-}
+      NVIDIA_MODEL: ${NVIDIA_MODEL:-nvidia/nemotron-3.5-lightning-30b-a3b}
+      LOCAL_RESEARCH_MODEL: ${LOCAL_RESEARCH_MODEL:-}
+      UPSTOX_OWNER_CONSENT: ${UPSTOX_OWNER_CONSENT:-0}
+      UPSTOX_ANALYTICS_TOKEN: ${UPSTOX_ANALYTICS_TOKEN:-}
+      UPSTOX_API_KEY: ${UPSTOX_API_KEY:-}
+      UPSTOX_API_SECRET: ${UPSTOX_API_SECRET:-}
+      UPSTOX_REDIRECT_URI: ${UPSTOX_REDIRECT_URI:-http://127.0.0.1:8000/api/v1/providers/upstox/callback}
+      UPSTOX_TOKEN_STORE: /app/.local/upstox/token.json
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rupeelens}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rupeelens}
+    volumes:
+      - upstox_state:/app/.local/upstox
     depends_on:
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:8000:8000"
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    command: ["python", "-m", "research_app.runtime.worker", "--poll-interval", "0.5"]
+    environment: *backend_env
+    volumes:
+      - upstox_state:/app/.local/upstox
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      disable: true
 
   frontend:
     build:
@@ -51,3 +92,4 @@ services:
 
 volumes:
   pgdata:
+  upstox_state:

@@ -24,7 +24,7 @@ def hard_filter(
     buy_fee_inr: Decimal = DEFAULT_BUY_FEE_INR,
 ) -> list[CandidateDecision]:
     """Apply hard eligibility rules with explicit point-in-time and freshness checks."""
-    observations = {obs.instrument_id: obs for obs in snapshot.observations}
+    observations = {obs.instrument_id: obs for obs in snapshot.observations if obs.kind in {"quote", "nav"}}
     excluded_set = set(request.excluded_instruments)
     decisions: list[CandidateDecision] = []
 

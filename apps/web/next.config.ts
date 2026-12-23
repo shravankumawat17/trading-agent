@@ -1,10 +1,15 @@
 import type { NextConfig } from "next";
 
+const isVercel = Boolean(process.env.VERCEL);
+const configuredBackend = process.env.BACKEND_URL?.trim();
+
 const config: NextConfig = {
-  output: "standalone",
+  // Use standalone output for Docker / self-hosted Node; let Vercel use its native adapter.
+  output: isVercel ? undefined : "standalone",
   poweredByHeader: false,
   async rewrites() {
-    const backend = process.env.BACKEND_URL ?? "http://127.0.0.1:8000";
+    const backend = configuredBackend || (isVercel ? "" : "http://127.0.0.1:8000");
+    if (!backend) return [];
     const base = backend.replace(/\/$/, "");
     return [
       { source: "/health", destination: `${base}/health` },

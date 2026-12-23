@@ -1,13 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createApiClient } from "@/api/client-wrapper/client";
 import { createIdempotencyKey, parseApiError } from "@/api/client-wrapper/errors";
 import type { AssetType, ResearchRequest } from "@/api/client-wrapper/types";
-import { IconArrowRight } from "@/components/ui/Icons";
+import { IconArrowRight, IconChevronDown, IconSliders } from "@/components/ui/Icons";
 import { demoAdapter } from "@/lib/demo-adapter";
-import { ASSET_TYPE_LABELS } from "@/lib/format";
+import { ASSET_TYPE_LABELS, formatInr } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace-context";
 
 const ALL_ASSET_TYPES: AssetType[] = [
@@ -28,7 +29,7 @@ const PRESETS: Array<{
   instructions: string;
 }> = [
   {
-    label: "INR 5,000 · 30d Equities (Golden)",
+    label: "₹5,000 · 30d Equities",
     capital: "5000.00",
     horizon: "30",
     unit: "calendar_day",
@@ -37,7 +38,7 @@ const PRESETS: Array<{
     instructions: "Evaluate INR 5,000 for 30 calendar days across Indian cash equities with moderate risk.",
   },
   {
-    label: "INR 10,000 · ETF + Gold ETF",
+    label: "₹10,000 · ETF + Gold ETF",
     capital: "10000.00",
     horizon: "90",
     unit: "calendar_day",
@@ -46,7 +47,7 @@ const PRESETS: Array<{
     instructions: "Compare broad ETF vs Gold ETF exposure using synthetic fixture records.",
   },
   {
-    label: "INR 2,500 · Mutual Fund (NAV)",
+    label: "₹2,500 · Mutual Fund (NAV)",
     capital: "2500.00",
     horizon: "6",
     unit: "month",
@@ -58,15 +59,17 @@ const PRESETS: Array<{
 
 export function IntakeForm({
   compact = false,
+  studio = false,
   existingSessionId,
   parentRunId,
 }: {
   compact?: boolean;
+  studio?: boolean;
   existingSessionId?: string;
   parentRunId?: string;
 }) {
   const router = useRouter();
-  const { mode, refreshSessions } = useWorkspace();
+  const { mode, health, refreshSessions } = useWorkspace();
   const [title, setTitle] = useState("INR 5,000 Equity Research");
   const [capital, setCapital] = useState("5000.00");
   const [horizonValue, setHorizonValue] = useState("30");
@@ -79,8 +82,10 @@ export function IntakeForm({
   const [instrumentIds, setInstrumentIds] = useState("");
   const [maxPositions, setMaxPositions] = useState("3");
   const [instructions, setInstructions] = useState("");
+  const [showAdvanced, setShowAdvanced] = useState(!studio);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isUpstoxLive = mode === "live" && health?.data_provider === "upstox";
 
   const toggleAssetType = (type: AssetType) => {
     setAssetTypes((prev) =>
@@ -89,7 +94,7 @@ export function IntakeForm({
   };
 
   const applyPreset = (p: (typeof PRESETS)[number]) => {
-    setTitle(p.label);
+    setTitle(p.label.replace("₹", "INR "));
     setCapital(p.capital);
     setHorizonValue(p.horizon);
     setHorizonUnit(p.unit);
@@ -131,7 +136,7 @@ export function IntakeForm({
       maximum_positions: Math.max(1, Math.min(20, Number(maxPositions) || 3)),
       instructions: instructions.trim(),
       parent_run_id: parentRunId ?? null,
-      as_of: "2026-12-21T10:00:00Z",
+      as_of: mode === "demo" ? "2026-12-21T10:00:00Z" : new Date().toISOString(),
     };
 
     setSubmitting(true);
@@ -183,25 +188,275 @@ export function IntakeForm({
     }
   };
 
+  if (studio) {
+    return (
+      <form onSubmit={handleSubmit} className="stack-lg" noValidate>
+        <div className="composer-shell">
+          <label htmlFor="studio-instructions" className="sr-only">
+            Describe your research objective
+          </label>
+          <textarea
+            id="studio-instructions"
+            className="composer-prompt-area"
+            value={instructions}
+            onChange={(e) => setInstructions(e.target.value)}
+            placeholder="Describe what you want to research — e.g. Compare affordable Indian equities and gold ETFs for a 30-day INR 5,000 allocation with moderate risk…"
+          />
+
+          <div className="composer-constraints-bar">
+            <div className="row" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className="filter-pill"
+                onClick={() => setShowAdvanced((v) => !v)}
+                aria-expanded={showAdvanced}
+              >
+                <IconSliders size={13} />
+                <span>{showAdvanced ? "Hide constraints" : "Constraints"}</span>
+                <IconChevronDown
+                  size={13}
+                  style={{
+                    transform: showAdvanced ? "rotate(180deg)" : "none",
+                    transition: "transform 160ms var(--ease-out)",
+                  }}
+                />
+              </button>
+              <span className="badge badge-neutral tabular">{formatInr(capital)}</span>
+              <span className="badge badge-neutral tabular">
+                {horizonValue} {horizonUnit.replace("_", " ")}
+              </span>
+              <span className="badge badge-neutral">{assetTypes.length} {assetTypes.length === 1 ? "family" : "families"}</span>
+              <span className="badge badge-neutral" style={{ textTransform: "capitalize" }}>{risk} risk</span>
+            </div>
+
+            <button type="submit" className="btn btn-primary" disabled={submitting}>
+              <span>{submitting ? "Submitting…" : "Start Research"}</span>
+              <IconArrowRight size={15} />
+            </button>
+          </div>
+        </div>
+
+        <div className="row" style={{ justifyContent: "center", gap: 8 }}>
+          {PRESETS.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              className="filter-pill"
+              onClick={() => applyPreset(p)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        {showAdvanced && (
+          <section className="card stack-lg" aria-label="Structured research constraints">
+            <div className="card-header" style={{ marginBottom: 0 }}>
+              <div>
+                <h2>Structured Constraints</h2>
+                <p className="small muted">
+                  Validated verbatim against the backend research request schema.
+                </p>
+              </div>
+            </div>
+
+            <div className="field">
+              <label htmlFor="session-title">Research title</label>
+              <input
+                id="session-title"
+                className="input"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g., INR 5,000 Equity Research"
+              />
+            </div>
+
+            <div className="grid-3">
+              <div className="field">
+                <label htmlFor="capital-inr">Capital (INR)</label>
+                <input
+                  id="capital-inr"
+                  className="input tabular"
+                  inputMode="decimal"
+                  value={capital}
+                  onChange={(e) => setCapital(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="horizon-value">Horizon value</label>
+                <input
+                  id="horizon-value"
+                  className="input tabular"
+                  inputMode="numeric"
+                  value={horizonValue}
+                  onChange={(e) => setHorizonValue(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="horizon-unit">Horizon unit</label>
+                <select
+                  id="horizon-unit"
+                  className="select"
+                  value={horizonUnit}
+                  onChange={(e) => setHorizonUnit(e.target.value as ResearchRequest["horizon"]["unit"])}
+                >
+                  <option value="calendar_day">Calendar days</option>
+                  <option value="trading_session">Trading sessions</option>
+                  <option value="month">Months</option>
+                  <option value="year">Years</option>
+                </select>
+              </div>
+            </div>
+
+            <fieldset className="field" style={{ border: "none", padding: 0, margin: 0 }}>
+              <legend style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 6 }}>
+                Asset categories
+              </legend>
+              <div className="checkbox-grid">
+                {ALL_ASSET_TYPES.map((type) => (
+                  <label key={type} className="checkbox-pill">
+                    <input
+                      type="checkbox"
+                      checked={assetTypes.includes(type)}
+                      onChange={() => toggleAssetType(type)}
+                    />
+                    <span>{ASSET_TYPE_LABELS[type]}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <div className="grid-3">
+              <div className="field">
+                <label htmlFor="objective">Objective</label>
+                <select
+                  id="objective"
+                  className="select"
+                  value={objective}
+                  onChange={(e) => setObjective(e.target.value as NonNullable<ResearchRequest["objective"]>)}
+                >
+                  <option value="risk_adjusted_opportunity">Risk-adjusted opportunity</option>
+                  <option value="capital_preservation">Capital preservation</option>
+                  <option value="momentum_short_horizon">Short-horizon momentum</option>
+                  <option value="income_and_stability">Income &amp; stability</option>
+                </select>
+              </div>
+
+              <div className="field">
+                <label htmlFor="risk-tolerance">Risk tolerance</label>
+                <select
+                  id="risk-tolerance"
+                  className="select"
+                  value={risk}
+                  onChange={(e) => setRisk(e.target.value as NonNullable<ResearchRequest["risk"]>)}
+                >
+                  <option value="low">Low</option>
+                  <option value="moderate">Moderate</option>
+                  <option value="high">High</option>
+                </select>
+              </div>
+
+              <div className="field">
+                <label htmlFor="max-positions">Maximum positions</label>
+                <input
+                  id="max-positions"
+                  className="input tabular"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={maxPositions}
+                  onChange={(e) => setMaxPositions(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="grid-3">
+              <div className="field">
+                <label htmlFor="sectors">Sector focus (optional)</label>
+                <input
+                  id="sectors"
+                  className="input"
+                  value={sectors}
+                  onChange={(e) => setSectors(e.target.value)}
+                  placeholder="e.g., IT, Banking"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="instrument-ids">Specific instruments (optional)</label>
+                <input
+                  id="instrument-ids"
+                  className="input"
+                  value={instrumentIds}
+                  onChange={(e) => setInstrumentIds(e.target.value)}
+                  placeholder="e.g., EQ-A, EQ-D"
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="exclusions">Exclude instruments (optional)</label>
+                <input
+                  id="exclusions"
+                  className="input"
+                  value={exclusions}
+                  onChange={(e) => setExclusions(e.target.value)}
+                  placeholder="e.g., EQ-C"
+                />
+              </div>
+            </div>
+          </section>
+        )}
+
+        {error && (
+          <div className="banner banner-negative" role="alert">
+            <strong>Request could not be submitted</strong>
+            <span>{error}</span>
+          </div>
+        )}
+
+        {isUpstoxLive && (
+          <div className="banner banner-info" role="status">
+            <strong>Live Upstox acquisition scope</strong>
+            <span>
+              Supports cash equities, ETFs, and commodity ETFs. Broad discovery quotes the cash catalog and fetches
+              daily history for at most 20 affordable instruments in canonical-ID order with deterministic ranking.
+              Mutual-fund NAV and sector filtering are currently unsupported and fail explicitly.
+            </span>
+          </div>
+        )}
+
+        <div className="row-between small muted" style={{ padding: "0 4px" }}>
+          <span>
+            {mode === "demo"
+              ? "Runs locally using canonical G0 synthetic fixtures (no live market calls)."
+              : health?.persistence === "postgresql"
+                ? `Idempotent submission persisted to PostgreSQL (DATA_PROVIDER=${health.data_provider}, MODEL_PROVIDER=${health.model_provider}).`
+                : "Idempotent submission via /api/v1/sessions/{id}/runs."}
+          </span>
+          <Link href="/settings" style={{ fontWeight: 600 }}>
+            Change data mode →
+          </Link>
+        </div>
+      </form>
+    );
+  }
+
   return (
     <form onSubmit={handleSubmit} className="stack-lg" noValidate>
       {!compact && (
-        <div className="stack" style={{ gap: 6 }}>
-          <span className="small muted" style={{ fontWeight: 600 }}>
-            Synthetic fixture presets
-          </span>
-          <div className="filter-pills">
-            {PRESETS.map((p) => (
-              <button
-                key={p.label}
-                type="button"
-                className="filter-pill"
-                onClick={() => applyPreset(p)}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
+        <div className="filter-pills">
+          {PRESETS.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              className="filter-pill"
+              onClick={() => applyPreset(p)}
+            >
+              {p.label}
+            </button>
+          ))}
         </div>
       )}
 
@@ -289,7 +544,7 @@ export function IntakeForm({
             <option value="risk_adjusted_opportunity">Risk-adjusted opportunity</option>
             <option value="capital_preservation">Capital preservation</option>
             <option value="momentum_short_horizon">Short-horizon momentum</option>
-            <option value="income_and_stability">Income & stability</option>
+            <option value="income_and_stability">Income &amp; stability</option>
           </select>
         </div>
 

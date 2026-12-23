@@ -270,12 +270,22 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
 
   return (
     <div className="stack-lg">
-      <div className="row-between">
-        <div className="stack" style={{ gap: 4 }}>
-          <div className="row">
+      <div className="page-header">
+        <div className="page-header-copy">
+          <div className="row" style={{ gap: 10 }}>
             <h1>Research Run v{run.version}</h1>
             <Badge label={statusMeta.label} tone={statusMeta.tone} />
-            {run.synthetic && <Badge label="Synthetic Fixture" tone="warning" />}
+            {run.synthetic && (
+              <Badge
+                label={
+                  report?.outcome === "RANKED"
+                    ? "Live Data · Fake Model"
+                    : "Synthetic Fixture"
+                }
+                tone="warning"
+              />
+            )}
+            {report?.outcome === "RANKED" && <Badge label="Ranked Report" tone="positive" />}
           </div>
           <p className="small muted">
             {formatInr(run.request.capital_inr)} · {run.request.horizon.value} {run.request.horizon.unit} ·{" "}
@@ -283,7 +293,7 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
             {formatTimestamp(report?.as_of ?? run.request.as_of)}
           </p>
         </div>
-        <div className="row">
+        <div className="page-actions">
           <Link href={`/sessions/${encodeURIComponent(sessionId)}`} className="btn btn-sm">
             Open Session Chat
           </Link>
@@ -360,7 +370,9 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
         </div>
         <div className="kpi">
           <span className="kpi-label">Screened Universe</span>
-          <span className="kpi-value">{counts.all} instruments</span>
+          <span className="kpi-value">
+            {counts.all} {counts.all === 1 ? "instrument" : "instruments"}
+          </span>
         </div>
         <div className="kpi">
           <span className="kpi-label">Eligible / Data-Limited</span>
@@ -396,7 +408,7 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
           <div>
             <h2 id="candidates-heading">Candidate Screening &amp; Shortlist</h2>
             <p className="small muted">
-              Hard exclusions vs eligible candidates vs stale data gaps. Displayed verbatim from contract fixtures.
+              Hard exclusions, eligible candidates, and stale/missing data gaps served verbatim from the backend report.
             </p>
           </div>
           <div className="row" style={{ gap: 8 }}>
@@ -515,7 +527,9 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
       <div className="grid-2">
         <section className="card stack" aria-labelledby="allocation-heading">
           <div className="row-between">
-            <h2 id="allocation-heading">Feasible Fixture Allocation</h2>
+            <h2 id="allocation-heading">
+              {report?.outcome === "RANKED" ? "Feasible Allocation" : "Feasible Fixture Allocation"}
+            </h2>
             <Badge label={report?.allocation?.method ?? "synthetic_fixture_only"} tone="neutral" />
           </div>
           <div className="table-wrap">
@@ -547,7 +561,7 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
             </table>
           </div>
           <div className="row-between small">
-            <span className="muted">Values served verbatim from fixture report (no browser math).</span>
+            <span className="muted">Values served verbatim from backend report (no browser math).</span>
             <strong>Cash remaining: {formatInr(report?.allocation?.cash_left_inr)}</strong>
           </div>
         </section>
@@ -694,6 +708,52 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
         )}
       </section>
 
+      {report?.limitations && report.limitations.length > 0 && (
+        <section className="banner banner-warning" aria-label="Research limitations and disclosures">
+          <strong>Methodology &amp; Data Limitations</strong>
+          <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+            {report.limitations.map((lim) => (
+              <li key={lim}>{lim}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {report?.claims && report.claims.length > 0 && (
+        <section className="card stack" aria-labelledby="claims-heading">
+          <div className="row-between">
+            <h2 id="claims-heading">Research findings and model interpretation</h2>
+            <Badge label={`${report.claims.length} attributed`} tone="neutral" />
+          </div>
+          <div className="stack" style={{ gap: 6 }}>
+            {report.claims.slice(0, 12).map((cl) => (
+              <div
+                key={cl.claim_id}
+                className="row-between small"
+                style={{ paddingBottom: 6, borderBottom: "1px solid var(--border)", gap: 10 }}
+              >
+                <span>
+                  <Badge label={cl.kind} tone="neutral" />{" "}
+                  <span style={{ marginLeft: 6 }}>{cl.text}</span>
+                </span>
+                <div className="row" style={{ gap: 4 }}>
+                  {(cl.evidence_ids ?? []).map((evId) => (
+                    <button
+                      key={evId}
+                      type="button"
+                      className="citation-chip mono"
+                      onClick={() => openEvidence(evId)}
+                    >
+                      {evId}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="card stack" aria-label="SSE Event Replay">
         <div className="row-between">
           <div>
@@ -703,12 +763,16 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
             </p>
           </div>
           <div className="row">
-            <button type="button" className="btn btn-sm" onClick={replayDuplicate}>
-              Replay duplicate seq
-            </button>
-            <button type="button" className="btn btn-sm" onClick={injectGap}>
-              Inject gap
-            </button>
+            {mode === "demo" && (
+              <>
+                <button type="button" className="btn btn-sm" onClick={replayDuplicate}>
+                  Replay duplicate seq
+                </button>
+                <button type="button" className="btn btn-sm" onClick={injectGap}>
+                  Inject gap
+                </button>
+              </>
+            )}
             <button type="button" className="btn btn-sm" onClick={loadSnapshot}>
               <IconRefresh size={13} />
               <span>Reconcile snapshot</span>

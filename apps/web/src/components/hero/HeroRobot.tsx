@@ -20,14 +20,16 @@ export function HeroRobot() {
   const containerRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<RobotState>("fallback");
   const [userOptedOut, setUserOptedOut] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
 
   useEffect(() => {
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    setReducedMotion(reduced);
     if (userOptedOut) {
       setState("paused");
       return;
     }
 
-    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
     if (reduced) {
       setState("fallback");
       return;
@@ -55,9 +57,9 @@ export function HeroRobot() {
 
       const loadTimer = window.setTimeout(() => {
         if (!cancelled) {
-          setState((prev) => (prev === "loading" ? "ready" : prev));
+          setState((prev) => (prev === "loading" ? "error" : prev));
         }
-      }, 1800);
+      }, 9000);
 
       viewer.addEventListener("load-complete", () => {
         window.clearTimeout(loadTimer);
@@ -110,90 +112,97 @@ export function HeroRobot() {
   const showFallback = state !== "ready" && state !== "loading";
 
   return (
-    <section className="robot-stage" aria-label="3D research assistant showcase">
-      <div
-        ref={containerRef}
-        style={{
-          position: "absolute",
-          inset: 0,
-          width: "100%",
-          height: "100%",
-          opacity: state === "ready" ? 1 : 0,
-          transition: "opacity 400ms cubic-bezier(0.22, 1, 0.36, 1)",
-          pointerEvents: state === "ready" ? "auto" : "none",
-        }}
-      />
-
-      {(showFallback || state === "loading") && (
+    <>
+      <div className="hero-robot-canvas">
         <div
-          aria-hidden={false}
+          ref={containerRef}
+          className="hero-robot-offset"
           style={{
-            position: "absolute",
-            inset: 0,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 12,
-            padding: 24,
-            background: "radial-gradient(circle at 50% 42%, #18232c 0%, #0b0f14 70%)",
+            opacity: state === "ready" ? 1 : 0,
+            transition: "opacity 600ms cubic-bezier(0.22, 1, 0.36, 1)",
+            pointerEvents: state === "ready" ? "auto" : "none",
           }}
-        >
-          <svg
-            width="136"
-            height="136"
-            viewBox="0 0 140 140"
-            fill="none"
-            role="img"
-            aria-label="RupeeLens research core emblem (static fallback)"
-          >
-            <circle cx="70" cy="70" r="56" stroke="#2d4a4d" strokeWidth="1.2" strokeDasharray="4 4" />
-            <circle cx="70" cy="70" r="42" fill="#101a20" stroke="#38a8a3" strokeWidth="1.5" strokeOpacity="0.65" />
-            <rect x="44" y="48" width="52" height="36" rx="14" fill="#16252c" stroke="#5bd2cb" strokeWidth="1.5" />
-            <circle cx="59" cy="66" r="5" fill="#5bd2cb" />
-            <circle cx="81" cy="66" r="5" fill="#5bd2cb" />
-            <path d="M58 92h24" stroke="#38a8a3" strokeWidth="2.5" strokeLinecap="round" />
-            <path d="M70 34v14" stroke="#5bd2cb" strokeWidth="2" strokeLinecap="round" />
-            <circle cx="70" cy="31" r="4" fill="#5bd2cb" />
-            <path d="M36 62v8M104 62v8" stroke="#38a8a3" strokeWidth="3" strokeLinecap="round" />
-          </svg>
-          <span style={{ color: "#9db0bd", fontSize: 12, textAlign: "center" }}>
-            {state === "loading"
-              ? "Loading interactive 3D scene…"
-              : state === "paused"
-                ? "3D scene paused by preference"
-                : state === "error"
-                  ? "Offline fallback active (3D scene unavailable)"
-                  : "Static fallback (reduced motion)"}
-          </span>
-        </div>
-      )}
+        />
 
-      <div className="robot-stage-controls">
-        <span className="robot-stage-chip">
+        {(showFallback || state === "loading") && (
+          <div
+            style={{
+              position: "absolute",
+              inset: 0,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 16,
+              padding: 32,
+              background:
+                "radial-gradient(ellipse 50% 50% at 62% 46%, rgba(212, 175, 106, 0.14) 0%, rgba(16, 24, 34, 0.45) 45%, #05070a 80%)",
+            }}
+          >
+            <svg
+              width="210"
+              height="210"
+              viewBox="0 0 220 220"
+              fill="none"
+              role="img"
+              aria-label="RupeeLens orbital research emblem (static fallback)"
+            >
+              <defs>
+                <radialGradient id="rl-core-glow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#d4af6a" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="#d4af6a" stopOpacity="0" />
+                </radialGradient>
+              </defs>
+              <circle cx="110" cy="110" r="98" fill="url(#rl-core-glow)" />
+              <circle cx="110" cy="110" r="82" stroke="#d4af6a" strokeOpacity="0.25" strokeWidth="1" strokeDasharray="4 6" />
+              <circle cx="110" cy="110" r="60" fill="#0d141d" stroke="#d4af6a" strokeOpacity="0.55" strokeWidth="1.25" />
+              <rect x="74" y="80" width="72" height="50" rx="18" fill="#131c27" stroke="#e6c88a" strokeWidth="1.4" />
+              <circle cx="95" cy="105" r="6.5" fill="#e6c88a" />
+              <circle cx="125" cy="105" r="6.5" fill="#e6c88a" />
+              <path d="M92 145h36" stroke="#d4af6a" strokeWidth="2.5" strokeLinecap="round" strokeOpacity="0.85" />
+              <path d="M110 56v24" stroke="#e6c88a" strokeWidth="1.8" strokeLinecap="round" />
+              <circle cx="110" cy="52" r="4.5" fill="#e6c88a" />
+              <path d="M62 100v12M158 100v12" stroke="#d4af6a" strokeWidth="3" strokeLinecap="round" strokeOpacity="0.7" />
+            </svg>
+            <span style={{ color: "rgba(235, 231, 222, 0.58)", fontSize: 12.5, letterSpacing: "0.02em" }}>
+              {state === "loading"
+                ? "Initializing interactive 3D studio…"
+                : state === "paused"
+                  ? "3D studio paused · static emblem active"
+                  : state === "error"
+                    ? "3D scene unavailable (WebGL or network) · static emblem active"
+                    : "Reduced motion preference active · static emblem shown"}
+            </span>
+          </div>
+        )}
+      </div>
+
+      <div className="robot-controls-floating">
+        <span className="robot-status-pill" aria-live="polite">
           <span
             aria-hidden="true"
             style={{
-              width: 7,
-              height: 7,
+              width: 6,
+              height: 6,
               borderRadius: "50%",
-              background: state === "ready" ? "#34d399" : state === "loading" ? "#f59e0b" : "#94a3b8",
+              background: state === "ready" ? "#2cc598" : state === "loading" ? "#d4af6a" : "#788496",
             }}
           />
-          {state === "ready"
-            ? "Interactive 3D · Spline"
-            : state === "loading"
-              ? "Connecting 3D"
-              : "Static Fallback"}
+          <span>
+            {state === "ready" ? "Interactive 3D" : state === "loading" ? "Loading 3D" : "Static View"}
+          </span>
         </span>
         <button
           type="button"
-          className="robot-toggle-btn"
+          className="robot-toggle-pill"
+          aria-pressed={userOptedOut}
+          disabled={reducedMotion}
+          title={reducedMotion ? "Disabled because your system prefers reduced motion." : undefined}
           onClick={() => setUserOptedOut((v) => !v)}
         >
-          {userOptedOut ? "Load 3D" : "Static view"}
+          {reducedMotion ? "Reduced Motion" : userOptedOut ? "Enable 3D" : "Pause 3D"}
         </button>
       </div>
-    </section>
+    </>
   );
 }

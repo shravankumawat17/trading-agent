@@ -21,6 +21,7 @@ RUN useradd --create-home --shell /bin/sh appuser
 WORKDIR /app/backend
 
 COPY --from=builder --chown=appuser:appuser /app/backend /app/backend
+RUN mkdir -p /app/.local/upstox && chown -R appuser:appuser /app/.local
 
 USER appuser
 EXPOSE 8000
