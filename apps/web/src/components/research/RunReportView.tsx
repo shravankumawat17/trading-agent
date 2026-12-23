@@ -1,0 +1,671 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createApiClient } from "@/api/client-wrapper/client";
+import { parseApiError } from "@/api/client-wrapper/errors";
+import { mergeRunEvents, streamRunEvents } from "@/api/client-wrapper/sse";
+import type { EvidenceRef, ResearchReport, Run, RunEvent } from "@/api/client-wrapper/types";
+import { Badge } from "@/components/ui/Badge";
+import {
+  IconFileText,
+  IconPause,
+  IconPlay,
+  IconRefresh,
+  IconSearch,
+  IconStop,
+  IconX,
+} from "@/components/ui/Icons";
+import { demoAdapter } from "@/lib/demo-adapter";
+import { DEMO_OUTCOME_SCENARIOS, DEMO_SUBAGENT_SAMPLES } from "@/lib/demo-fixtures";
+import {
+  ASSET_TYPE_LABELS,
+  STAGE_ORDER,
+  candidateStatusMeta,
+  formatInr,
+  formatTimestamp,
+  runStatusMeta,
+} from "@/lib/format";
+import { useWorkspace } from "@/lib/workspace-context";
+
+type FilterStatus = "all" | "eligible" | "excluded" | "data_limited";
+
+export function RunReportView({ sessionId, runId }: { sessionId: string; runId: string }) {
+  const { mode } = useWorkspace();
+  const [run, setRun] = useState<Run | null>(null);
+  const [report, setReport] = useState<ResearchReport | null>(null);
+  const [events, setEvents] = useState<RunEvent[]>([]);
+  const [hasGap, setHasGap] = useState(false);
+  const [streamState, setStreamState] = useState<"idle" | "connecting" | "open" | "closed" | "error">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const [commandNote, setCommandNote] = useState<string | null>(null);
+  const [commandBusy, setCommandBusy] = useState(false);
+  const [selectedEvidence, setSelectedEvidence] = useState<EvidenceRef | null>(null);
+  const [evidenceLoading, setEvidenceLoading] = useState(false);
+  const [filterStatus, setFilterStatus] = useState<FilterStatus>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [previewScenario, setPreviewScenario] = useState("complete");
+  const lastSeqRef = useRef(0);
+
+  const loadSnapshot = useCallback(async () => {
+    setError(null);
+    if (mode === "demo") {
+      const r = demoAdapter.getRun(runId) ?? demoAdapter.getRun("00000000-0000-0000-0000-000000000002");
+      if (!r) {
+        setError("Run not found in local demo state.");
+        return;
+      }
+      setRun(r);
+      setReport(demoAdapter.getReport(r.id, r.version));
+      const merged = mergeRunEvents([], demoAdapter.getEvents(r.id));
+      setEvents(merged.events);
+      setHasGap(merged.hasGap);
+      lastSeqRef.current = merged.lastSeq;
+      setStreamState("closed");
+      return;
+    }
+
+    const client = createApiClient();
+    try {
+      const [runRes, eventsRes] = await Promise.all([
+        client.GET("/api/v1/runs/{run_id}", { params: { path: { run_id: runId } } }),
+        client.GET("/api/v1/runs/{run_id}/events", {
+          params: { path: { run_id: runId }, query: { after: 0 } },
+        }),
+      ]);
+      if (!runRes.data) {
+        const parsed = parseApiError(runRes.error, runRes.response.status);
+        setError(`${parsed.code}: ${parsed.message}`);
+        return;
+      }
+      setRun(runRes.data);
+      if (eventsRes.data) {
+        const merged = mergeRunEvents([], eventsRes.data.items);
+        setEvents(merged.events);
+        setHasGap(merged.hasGap);
+        lastSeqRef.current = merged.lastSeq;
+      }
+      const repRes = await client.GET("/api/v1/runs/{run_id}/reports/{version}", {
+        params: { path: { run_id: runId, version: runRes.data.version } },
+      });
+      if (repRes.data) setReport(repRes.data);
+    } catch (err) {
+      const parsed = parseApiError(err, 0);
+      setError(`${parsed.code}: ${parsed.message}`);
+    }
+  }, [mode, runId]);
+
+  useEffect(() => {
+    loadSnapshot();
+  }, [loadSnapshot]);
+
+  useEffect(() => {
+    if (mode !== "live") return;
+    const ac = new AbortController();
+    streamRunEvents({
+      runId,
+      afterSeq: lastSeqRef.current,
+      signal: ac.signal,
+      onStateChange: setStreamState,
+      onEvent: (ev) => {
+        setEvents((prev) => {
+          const merged = mergeRunEvents(prev, [ev]);
+          lastSeqRef.current = merged.lastSeq;
+          setHasGap(merged.hasGap);
+          return merged.events;
+        });
+      },
+    });
+    return () => ac.abort();
+  }, [mode, runId]);
+
+  const activeScenario = useMemo(
+    () => DEMO_OUTCOME_SCENARIOS.find((s) => s.key === previewScenario) ?? DEMO_OUTCOME_SCENARIOS[0],
+    [previewScenario],
+  );
+
+  const displayedStatus = run ? (mode === "demo" && previewScenario !== "complete" ? activeScenario.status : run.status) : "COMPLETE";
+  const statusMeta = runStatusMeta(displayedStatus);
+  const currentStageIndex = run ? STAGE_ORDER.indexOf(run.stage) : -1;
+
+  const sendRunCommand = async (action: "pause" | "resume" | "cancel") => {
+    setCommandBusy(true);
+    setCommandNote(null);
+    try {
+      if (mode === "demo" && run) {
+        const nextStatus = action === "pause" ? "PAUSED" : action === "resume" ? "RUNNING" : "CANCELLED";
+        const updated = demoAdapter.transitionRunStatus(run.id, nextStatus, `run.${action}_demo`);
+        if (updated) {
+          setRun(updated);
+          setPreviewScenario(action === "pause" ? "paused" : action === "cancel" ? "cancelled" : "complete");
+          const merged = mergeRunEvents([], demoAdapter.getEvents(run.id));
+          setEvents(merged.events);
+          setHasGap(merged.hasGap);
+          lastSeqRef.current = merged.lastSeq;
+          setCommandNote(`Demo replay transitioned status to ${nextStatus} and appended seq:${merged.lastSeq}.`);
+        }
+        return;
+      }
+
+      const client = createApiClient();
+      const body = { expected_version: run?.version ?? 1 };
+      const res =
+        action === "pause"
+          ? await client.POST("/api/v1/runs/{run_id}/pause", { params: { path: { run_id: runId } }, body })
+          : action === "resume"
+            ? await client.POST("/api/v1/runs/{run_id}/resume", { params: { path: { run_id: runId } }, body })
+            : await client.POST("/api/v1/runs/{run_id}/cancel", { params: { path: { run_id: runId } }, body });
+
+      if (!res.data) {
+        const parsed = parseApiError(res.error, res.response.status);
+        setCommandNote(`${parsed.code} (HTTP ${parsed.status}): ${parsed.message}`);
+        return;
+      }
+      setCommandNote(`Command "${action}" accepted.`);
+      loadSnapshot();
+    } catch (err) {
+      const parsed = parseApiError(err, 0);
+      setCommandNote(`${parsed.code}: ${parsed.message}`);
+    } finally {
+      setCommandBusy(false);
+    }
+  };
+
+  const openEvidence = async (evidenceId: string) => {
+    setEvidenceLoading(true);
+    try {
+      if (mode === "demo") {
+        setSelectedEvidence(demoAdapter.getEvidence(evidenceId));
+        return;
+      }
+      const client = createApiClient();
+      const res = await client.GET("/api/v1/evidence/{evidence_id}", {
+        params: { path: { evidence_id: evidenceId } },
+      });
+      if (res.data) setSelectedEvidence(res.data);
+    } finally {
+      setEvidenceLoading(false);
+    }
+  };
+
+  const filteredCandidates = useMemo(() => {
+    const list = report?.candidates ?? [];
+    const q = searchQuery.trim().toLowerCase();
+    return list.filter((c) => {
+      if (filterStatus !== "all" && c.status !== filterStatus) return false;
+      if (q && !c.instrument_id.toLowerCase().includes(q) && !c.reason_code.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [report?.candidates, filterStatus, searchQuery]);
+
+  const replayDuplicate = () => {
+    const dup = events.find((e) => e.seq === 2) ?? events[0];
+    if (!dup) return;
+    const merged = mergeRunEvents(events, [dup]);
+    setEvents(merged.events);
+    setHasGap(merged.hasGap);
+    setCommandNote(`Replayed duplicate seq:${dup.seq} — deduplicated cleanly (${merged.events.length} unique events).`);
+  };
+
+  const injectGap = () => {
+    const gapEvent: RunEvent = {
+      run_id: runId,
+      seq: (lastSeqRef.current || 3) + 2,
+      event_type: "demo.gap_probe",
+      committed_at: new Date().toISOString(),
+      payload: { synthetic_replay: true },
+    };
+    const merged = mergeRunEvents(events, [gapEvent]);
+    setEvents(merged.events);
+    setHasGap(merged.hasGap);
+    lastSeqRef.current = merged.lastSeq;
+    setCommandNote(`Injected seq:${gapEvent.seq} to demonstrate gap detection. Click "Reconcile snapshot" to recover.`);
+  };
+
+  const counts = useMemo(() => {
+    const all = report?.candidates ?? [];
+    return {
+      all: all.length,
+      eligible: all.filter((c) => c.status === "eligible").length,
+      excluded: all.filter((c) => c.status === "excluded").length,
+      data_limited: all.filter((c) => c.status === "data_limited").length,
+    };
+  }, [report?.candidates]);
+
+  if (error) {
+    return (
+      <div className="banner banner-negative" role="alert">
+        <strong>Unable to load research run</strong>
+        <span>{error}</span>
+      </div>
+    );
+  }
+
+  if (!run) {
+    return <p className="muted">Loading research run…</p>;
+  }
+
+  return (
+    <div className="stack-lg">
+      <div className="row-between">
+        <div className="stack" style={{ gap: 4 }}>
+          <div className="row">
+            <h1>Research Run v{run.version}</h1>
+            <Badge label={statusMeta.label} tone={statusMeta.tone} />
+            {run.synthetic && <Badge label="Synthetic Fixture" tone="warning" />}
+          </div>
+          <p className="small muted">
+            {formatInr(run.request.capital_inr)} · {run.request.horizon.value} {run.request.horizon.unit} ·{" "}
+            {run.request.asset_types.map((t) => ASSET_TYPE_LABELS[t]).join(", ")} · As of{" "}
+            {formatTimestamp(report?.as_of ?? run.request.as_of)}
+          </p>
+        </div>
+        <div className="row">
+          <Link href={`/sessions/${encodeURIComponent(sessionId)}`} className="btn btn-sm">
+            Open Session Chat
+          </Link>
+          <button type="button" className="btn btn-sm" onClick={() => sendRunCommand("pause")} disabled={commandBusy}>
+            <IconPause size={13} />
+            <span>Pause</span>
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => sendRunCommand("resume")} disabled={commandBusy}>
+            <IconPlay size={13} />
+            <span>Resume</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-danger"
+            onClick={() => sendRunCommand("cancel")}
+            disabled={commandBusy}
+          >
+            <IconStop size={13} />
+            <span>Cancel</span>
+          </button>
+        </div>
+      </div>
+
+      <div
+        className={`banner ${
+          statusMeta.tone === "positive"
+            ? "banner-positive"
+            : statusMeta.tone === "negative"
+              ? "banner-negative"
+              : statusMeta.tone === "warning"
+                ? "banner-warning"
+                : "banner-info"
+        }`}
+      >
+        <strong>
+          {statusMeta.label}
+          {activeScenario.outcome !== "FIXTURE" && mode === "demo" ? ` · Outcome: ${activeScenario.outcome}` : ""}
+        </strong>
+        <span>{mode === "demo" && previewScenario !== "complete" ? activeScenario.summary : statusMeta.description}</span>
+      </div>
+
+      {commandNote && (
+        <div className="banner banner-info" role="status">
+          <span>{commandNote}</span>
+        </div>
+      )}
+
+      {mode === "demo" && (
+        <section className="card card-tight stack" aria-label="Demo status state preview">
+          <div className="row-between">
+            <span className="small" style={{ fontWeight: 600 }}>
+              State Preview (Demo Replay — inspect every RunStatus &amp; outcome)
+            </span>
+          </div>
+          <div className="filter-pills">
+            {DEMO_OUTCOME_SCENARIOS.map((sc) => (
+              <button
+                key={sc.key}
+                type="button"
+                className={`filter-pill ${previewScenario === sc.key ? "active" : ""}`}
+                onClick={() => setPreviewScenario(sc.key)}
+              >
+                {sc.label}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="grid-4" aria-label="Run coverage summary">
+        <div className="kpi">
+          <span className="kpi-label">Capital Budget</span>
+          <span className="kpi-value">{formatInr(report?.allocation?.capital_inr ?? run.request.capital_inr)}</span>
+        </div>
+        <div className="kpi">
+          <span className="kpi-label">Screened Universe</span>
+          <span className="kpi-value">{counts.all} instruments</span>
+        </div>
+        <div className="kpi">
+          <span className="kpi-label">Eligible / Data-Limited</span>
+          <span className="kpi-value">
+            {counts.eligible} / {counts.data_limited}
+          </span>
+        </div>
+        <div className="kpi">
+          <span className="kpi-label">Residual Cash</span>
+          <span className="kpi-value">{formatInr(report?.allocation?.cash_left_inr)}</span>
+        </div>
+      </section>
+
+      <section className="card stack" aria-label="Workflow stages">
+        <div className="row-between">
+          <h2>Workflow milestones</h2>
+          <span className="small muted">Current stage: {run.stage}</span>
+        </div>
+        <div className="stage-track">
+          {STAGE_ORDER.map((st, idx) => {
+            const cls = idx < currentStageIndex || run.status === "COMPLETE" ? "done" : idx === currentStageIndex ? "current" : "";
+            return (
+              <span key={st} className={`stage-pill ${cls}`}>
+                {st}
+              </span>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="card stack" aria-labelledby="candidates-heading">
+        <div className="row-between">
+          <div>
+            <h2 id="candidates-heading">Candidate Screening &amp; Shortlist</h2>
+            <p className="small muted">
+              Hard exclusions vs eligible candidates vs stale data gaps. Displayed verbatim from contract fixtures.
+            </p>
+          </div>
+          <div className="row" style={{ gap: 8 }}>
+            <div style={{ position: "relative" }}>
+              <IconSearch
+                size={14}
+                style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)" }}
+              />
+              <input
+                type="search"
+                className="input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter ticker or reason…"
+                aria-label="Filter candidates"
+                style={{ paddingLeft: 30, width: 200 }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="filter-pills" role="tablist" aria-label="Filter candidates by disposition">
+          {(
+            [
+              ["all", `All (${counts.all})`],
+              ["eligible", `Eligible (${counts.eligible})`],
+              ["excluded", `Excluded (${counts.excluded})`],
+              ["data_limited", `Data limited (${counts.data_limited})`],
+            ] as Array<[FilterStatus, string]>
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={filterStatus === key}
+              className={`filter-pill ${filterStatus === key ? "active" : ""}`}
+              onClick={() => setFilterStatus(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="table-wrap">
+          <table>
+            <caption className="sr-only">Candidate disposition table</caption>
+            <thead>
+              <tr>
+                <th>Instrument</th>
+                <th>Stage</th>
+                <th>Status</th>
+                <th>Reason Code</th>
+                <th className="num">Quote (INR)</th>
+                <th>Evidence</th>
+                <th className="num">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredCandidates.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="muted" style={{ textAlign: "center", padding: 20 }}>
+                    No candidates match the active filter.
+                  </td>
+                </tr>
+              ) : (
+                filteredCandidates.map((c) => {
+                  const meta = candidateStatusMeta(c.status);
+                  return (
+                    <tr key={c.instrument_id}>
+                      <td>
+                        <Link
+                          href={`/assets/${encodeURIComponent(c.instrument_id)}?runId=${encodeURIComponent(run.id)}`}
+                          style={{ fontWeight: 700 }}
+                        >
+                          {c.instrument_id}
+                        </Link>
+                      </td>
+                      <td className="mono small">{c.stage}</td>
+                      <td>
+                        <Badge label={meta.label} tone={meta.tone} />
+                      </td>
+                      <td className="mono small">{c.reason_code}</td>
+                      <td className="num">{formatInr(c.price_inr)}</td>
+                      <td>
+                        <div className="row" style={{ gap: 4 }}>
+                          {(c.evidence_ids ?? []).map((evId) => (
+                            <button
+                              key={evId}
+                              type="button"
+                              className="citation-chip mono"
+                              onClick={() => openEvidence(evId)}
+                            >
+                              <IconFileText size={11} />
+                              <span>{evId}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </td>
+                      <td className="num">
+                        <Link
+                          href={`/assets/${encodeURIComponent(c.instrument_id)}?runId=${encodeURIComponent(run.id)}`}
+                          className="btn btn-sm"
+                        >
+                          Inspect
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div className="grid-2">
+        <section className="card stack" aria-labelledby="allocation-heading">
+          <div className="row-between">
+            <h2 id="allocation-heading">Feasible Fixture Allocation</h2>
+            <Badge label={report?.allocation?.method ?? "synthetic_fixture_only"} tone="neutral" />
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Instrument</th>
+                  <th className="num">Qty</th>
+                  <th className="num">Price</th>
+                  <th className="num">Cost</th>
+                  <th className="num">Fee</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(report?.allocation?.positions ?? []).map((pos) => (
+                  <tr key={pos.instrument_id}>
+                    <td>
+                      <Link href={`/assets/${encodeURIComponent(pos.instrument_id)}?runId=${encodeURIComponent(run.id)}`} style={{ fontWeight: 600 }}>
+                        {pos.instrument_id}
+                      </Link>
+                    </td>
+                    <td className="num">{pos.quantity}</td>
+                    <td className="num">{formatInr(pos.price_inr)}</td>
+                    <td className="num">{formatInr(pos.cost_inr)}</td>
+                    <td className="num">{formatInr(pos.fees_inr)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="row-between small">
+            <span className="muted">Values served verbatim from fixture report (no browser math).</span>
+            <strong>Cash remaining: {formatInr(report?.allocation?.cash_left_inr)}</strong>
+          </div>
+        </section>
+
+        <section className="card stack" aria-labelledby="subagents-heading">
+          <div className="row-between">
+            <h2 id="subagents-heading">Delegated Subagents</h2>
+            <Badge label="Sample Preview · C2 pending" tone="warning" />
+          </div>
+          <p className="small muted">
+            Baseline G0 contracts do not yet expose live subagent tasks (<span className="mono">CR-WEB-02</span>). Below
+            is an explicitly synthetic layout preview.
+          </p>
+          <div className="stack" style={{ gap: 8 }}>
+            {DEMO_SUBAGENT_SAMPLES.map((sa) => (
+              <div
+                key={sa.id}
+                style={{
+                  padding: "10px 12px",
+                  borderRadius: "var(--radius-sm)",
+                  border: "1px solid var(--border)",
+                  background: "var(--bg-subtle)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                }}
+              >
+                <div className="row-between">
+                  <strong style={{ fontSize: 13 }}>{sa.role}</strong>
+                  <Badge
+                    label={sa.status}
+                    tone={sa.status === "completed" ? "positive" : sa.status === "blocked" ? "warning" : "info"}
+                  />
+                </div>
+                <span className="small muted">
+                  Scope: {sa.scope} · {sa.obligations} · Attempt {sa.attempts}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <section id="evidence" className="card stack" aria-label="Evidence inspector">
+        <div className="row-between">
+          <h2>Evidence &amp; Provenance Inspector</h2>
+          {selectedEvidence && (
+            <button type="button" className="btn btn-sm" onClick={() => setSelectedEvidence(null)}>
+              <IconX size={13} />
+              <span>Close</span>
+            </button>
+          )}
+        </div>
+        {evidenceLoading ? (
+          <p className="muted small">Fetching evidence metadata…</p>
+        ) : !selectedEvidence ? (
+          <p className="muted small">
+            Select any <span className="mono">evidence-*</span> citation chip in the candidate table above to inspect
+            source digest, timestamps, and usage rights.
+          </p>
+        ) : (
+          <div className="grid-2" style={{ fontSize: 12.5 }}>
+            <div className="stack" style={{ gap: 4 }}>
+              <div>
+                <strong>Evidence ID:</strong> <span className="mono">{selectedEvidence.evidence_id}</span>
+              </div>
+              <div>
+                <strong>Source / Artifact:</strong> {selectedEvidence.source_id} /{" "}
+                <span className="mono">{selectedEvidence.artifact_id}</span>
+              </div>
+              <div>
+                <strong>Locator:</strong> {selectedEvidence.locator}
+              </div>
+              <div>
+                <strong>Digest (SHA-256):</strong>{" "}
+                <span className="mono" style={{ wordBreak: "break-all" }}>
+                  {selectedEvidence.digest}
+                </span>
+              </div>
+            </div>
+            <div className="stack" style={{ gap: 4 }}>
+              <div>
+                <strong>Available at:</strong> {formatTimestamp(selectedEvidence.available_at)}
+              </div>
+              <div>
+                <strong>Retrieved at:</strong> {formatTimestamp(selectedEvidence.retrieved_at)}
+              </div>
+              <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                <Badge label={`local_storage: ${selectedEvidence.rights.local_storage}`} tone="neutral" />
+                <Badge label={`hosted_model: ${selectedEvidence.rights.hosted_model}`} tone="neutral" />
+                <Badge label={`export: ${selectedEvidence.rights.export}`} tone="neutral" />
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="card stack" aria-label="SSE Event Replay">
+        <div className="row-between">
+          <div>
+            <h2>Event Replay Log</h2>
+            <p className="small muted">
+              Monotonic <span className="mono">seq</span> deduplication &amp; gap detection · Stream: {streamState}
+            </p>
+          </div>
+          <div className="row">
+            <button type="button" className="btn btn-sm" onClick={replayDuplicate}>
+              Replay duplicate seq
+            </button>
+            <button type="button" className="btn btn-sm" onClick={injectGap}>
+              Inject gap
+            </button>
+            <button type="button" className="btn btn-sm" onClick={loadSnapshot}>
+              <IconRefresh size={13} />
+              <span>Reconcile snapshot</span>
+            </button>
+          </div>
+        </div>
+
+        {hasGap && (
+          <div className="banner banner-warning" role="alert">
+            <strong>Sequence gap detected</strong>
+            <span>One or more event sequence numbers are missing. Click &ldquo;Reconcile snapshot&rdquo; to recover.</span>
+          </div>
+        )}
+
+        <ul className="event-list">
+          {events.map((ev) => (
+            <li key={ev.seq} className="event-item">
+              <span className="event-seq">#{ev.seq}</span>
+              <div className="stack" style={{ gap: 2 }}>
+                <strong className="mono">{ev.event_type}</strong>
+                <span className="muted mono" style={{ fontSize: 11.5 }}>
+                  {JSON.stringify(ev.payload)}
+                </span>
+              </div>
+              <span className="small muted">{formatTimestamp(ev.committed_at)}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
