@@ -21,7 +21,7 @@ from research_app.engine.queue import BudgetDelta, DurableQueue
 from research_app.engine.supervisor import deterministic_fan_in
 from research_app.evidence.verifier import VerificationResult, verify_report_draft
 from research_app.fixtures import FixtureClock, FixtureData, FixtureQuant
-from research_app.models.gateway import FakeModelGateway, ModelGateway
+from research_app.models.gateway import ModelGateway, gateway_from_environment
 from research_app.reports.publisher import publish_report
 
 
@@ -40,7 +40,7 @@ def execute_synthetic_run(
     clock_now = now or FixtureClock().now()
     data_svc = data or FixtureData()
     quant_svc = quant or FixtureQuant()
-    model_svc = gateway or FakeModelGateway()
+    model_svc = gateway or gateway_from_environment()
 
     input_hash = hashlib.sha256(request.model_dump_json().encode()).hexdigest()
 
