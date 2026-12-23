@@ -1,0 +1,71 @@
+{
+  "round1": {
+    "R1-T1": {
+      "status": "PASS",
+      "detail": "Hero headline, CTA anchor, Static/Load 3D toggle verified"
+    },
+    "R1-T2": {
+      "status": "PASS",
+      "detail": "All 3 presets + capital/horizon/category validation verified"
+    },
+    "R1-T3": {
+      "status": "PASS",
+      "detail": "All 5 product family quick-inspect links navigate correctly"
+    },
+    "R1-T4": {
+      "status": "PASS",
+      "detail": "Sidebar active class, skip link target, and recent sessions verified"
+    },
+    "R1-T5": {
+      "status": "PASS",
+      "detail": "Brand identity clean; zero fake login/broker/billing claims"
+    }
+  },
+  "round2": {
+    "R2-T1": {
+      "status": "PASS",
+      "detail": "All 10 RunStatus/outcome preview states switched cleanly"
+    },
+    "R2-T2": {
+      "status": "PASS",
+      "detail": "Candidate filters, empty search, evidence open/close, and SSE replay verified"
+    },
+    "R2-T3": {
+      "status": "PASS",
+      "detail": "Enter-key send, Copy feedback, and revision run toggle verified"
+    },
+    "R2-T4": {
+      "status": "PASS",
+      "detail": "Range filters (EQ-A & MF-A), stale EQ-E, and GOLD-A separation verified"
+    },
+    "R2-T5": {
+      "status": "PASS",
+      "detail": "Watchlist universe filters (1/5/9) and Back-to-Report link verified"
+    }
+  },
+  "round3": {
+    "R3-T1": {
+      "status": "PASS",
+      "detail": "Portfolio validation, sell entry, CR-WEB-03, and Golden reset verified"
+    },
+    "R3-T2": {
+      "status": "PASS",
+      "detail": "History search empty state, match filter, and resume link verified"
+    },
+    "R3-T3": {
+      "status": "PASS",
+      "detail": "All 4 Settings sections, theme/density reload persistence, and demo reset verified"
+    },
+    "R3-T4": {
+      "status": "PASS",
+      "detail": "All 6 routes have exactly 1 <h1> and labelled visible controls"
+    },
+    "R3-T5": {
+      "status": "PASS",
+      "detail": "24 viewport\u00d7route checks passed with 0 overflow + mobile backdrop close verified"
+    }
+  },
+  "errors": [],
+  "console_errors": [],
+  "page_errors": []
+}
