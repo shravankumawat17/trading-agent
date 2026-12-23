@@ -72,4 +72,4 @@ uv run --project backend ruff format --check backend/src backend/tests backend/m
 - `handoffs/data/CAPABILITY-MATRIX.md`
 - `handoffs/data/CONTRACT-REQUESTS.md`
 - `handoffs/data/THIRD-PARTY.md`
-- Implementation commit: `RECORDED_AFTER_COMMIT` (branch `lane/data`; final branch head is the docs commit immediately following it)
+- Implementation commit: `db5303380bf1114741ce9be341c309b27b4d267f` (`feat(data): implement DATA lane ingestion, identity, rights and tests`, branch `lane/data`). The final branch head is the docs commit immediately following it that records this SHA.
