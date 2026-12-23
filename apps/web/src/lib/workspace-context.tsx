@@ -7,8 +7,18 @@ import { demoAdapter, resetDemoState } from "./demo-adapter";
 
 export type TransportMode = "checking" | "demo" | "live";
 
+export interface BackendHealthInfo {
+  status: string;
+  mode: string;
+  persistence: string;
+  model_provider: string;
+  data_provider: string;
+  worker_required: boolean;
+}
+
 interface WorkspaceContextValue {
   mode: TransportMode;
+  health: BackendHealthInfo | null;
   sessions: Session[];
   refreshSessions: () => Promise<void>;
   resetDemo: () => void;
@@ -18,6 +28,7 @@ interface WorkspaceContextValue {
 
 const WorkspaceContext = createContext<WorkspaceContextValue>({
   mode: "demo",
+  health: null,
   sessions: [],
   refreshSessions: async () => {},
   resetDemo: () => {},
@@ -28,6 +39,7 @@ const WorkspaceContext = createContext<WorkspaceContextValue>({
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [preferredMode, setPreferredModeState] = useState<"auto" | "demo">("demo");
   const [mode, setMode] = useState<TransportMode>("demo");
+  const [health, setHealth] = useState<BackendHealthInfo | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
 
   const refreshSessions = useCallback(async () => {
@@ -38,21 +50,27 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
     if (effectivePref === "demo") {
       setMode("demo");
+      setHealth(null);
       setSessions(demoAdapter.listSessions());
       return;
     }
 
     try {
-      const client = createApiClient();
-      const res = await client.GET("/api/v1/sessions");
-      if (res.data) {
+      const [hRes, sRes] = await Promise.all([
+        fetch("/health", { cache: "no-store" }),
+        createApiClient().GET("/api/v1/sessions"),
+      ]);
+      if (sRes.data) {
+        const hJson = hRes.ok ? ((await hRes.json()) as BackendHealthInfo) : null;
+        setHealth(hJson);
         setMode("live");
-        setSessions(res.data.items);
+        setSessions(sRes.data.items);
         return;
       }
     } catch {
-      // Backend disconnected — gracefully enter explicitly labelled Demo mode
+      // Backend disconnected — fall back cleanly to Demo mode
     }
+    setHealth(null);
     setMode("demo");
     setSessions(demoAdapter.listSessions());
   }, []);
@@ -81,6 +99,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     <WorkspaceContext.Provider
       value={{
         mode,
+        health,
         sessions,
         refreshSessions,
         resetDemo,

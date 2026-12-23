@@ -13,10 +13,22 @@ import { type DemoChatMessage, demoAdapter } from "@/lib/demo-adapter";
 import { formatTimestamp, runStatusMeta } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace-context";
 
+interface ApiMessageRow {
+  id: string;
+  session_id: string;
+  role: "user" | "assistant";
+  text: string;
+  status: string;
+  created_at?: string | null;
+  run_id?: string | null;
+  evidence_ids?: string[];
+  synthetic?: boolean;
+}
+
 export default function SessionPage() {
   const params = useParams<{ sessionId: string }>();
   const sessionId = decodeURIComponent(params.sessionId);
-  const { mode } = useWorkspace();
+  const { mode, sessions } = useWorkspace();
   const [messages, setMessages] = useState<DemoChatMessage[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
   const [sessionTitle, setSessionTitle] = useState("Research Session");
@@ -25,16 +37,59 @@ export default function SessionPage() {
   const [showRevision, setShowRevision] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
-  const loadSession = useCallback(() => {
-    const s = demoAdapter.getSession(sessionId);
-    if (s) setSessionTitle(s.title);
-    setMessages(demoAdapter.getMessages(sessionId));
-    setRuns(demoAdapter.listSessionRuns(sessionId));
-  }, [sessionId]);
+  const loadSession = useCallback(async () => {
+    if (mode === "demo") {
+      const s = demoAdapter.getSession(sessionId);
+      if (s) setSessionTitle(s.title);
+      setMessages(demoAdapter.getMessages(sessionId));
+      setRuns(demoAdapter.listSessionRuns(sessionId));
+      return;
+    }
+
+    const match = sessions.find((s) => s.id === sessionId);
+    if (match) setSessionTitle(match.title);
+
+    try {
+      const [mRes, rRes] = await Promise.all([
+        fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, { cache: "no-store" }),
+        fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/runs`, { cache: "no-store" }),
+      ]);
+      if (mRes.ok) {
+        const data = (await mRes.json()) as { items?: ApiMessageRow[] };
+        setMessages(
+          (data.items ?? []).map((m) => ({
+            id: m.id,
+            sessionId: m.session_id,
+            role: m.role,
+            content: m.text,
+            createdAt: m.created_at ?? new Date().toISOString(),
+            runId: m.run_id ?? undefined,
+            evidenceIds: m.evidence_ids ?? [],
+            synthetic: m.synthetic ?? true,
+          })),
+        );
+      }
+      if (rRes.ok) {
+        const rData = (await rRes.json()) as { items?: Run[] };
+        setRuns(rData.items ?? []);
+      }
+    } catch {
+      // Keep current state on transient poll error
+    }
+  }, [mode, sessionId, sessions]);
 
   useEffect(() => {
     loadSession();
   }, [loadSession]);
+
+  // Poll briefly in integrated mode so worker follow-up replies appear automatically.
+  useEffect(() => {
+    if (mode !== "live") return;
+    const timer = window.setInterval(() => {
+      loadSession();
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [mode, loadSession]);
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,24 +108,16 @@ export default function SessionPage() {
       const client = createApiClient();
       const res = await client.POST("/api/v1/sessions/{session_id}/messages", {
         params: { path: { session_id: sessionId } },
-        body: { text: content },
+        body: { text: content, parent_run_id: runs[0]?.id ?? null },
       });
       if (!res.data) {
         const parsed = parseApiError(res.error, res.response.status);
         setStatusNote(`${parsed.code}: ${parsed.message}`);
         return;
       }
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: res.data.id,
-          sessionId,
-          role: "user",
-          content: res.data.text,
-          createdAt: new Date().toISOString(),
-        },
-      ]);
       setComposerText("");
+      setStatusNote("Follow-up persisted to PostgreSQL and queued for the durable worker.");
+      loadSession();
     } catch (err) {
       const parsed = parseApiError(err, 0);
       setStatusNote(`${parsed.code}: ${parsed.message}`);
@@ -231,7 +278,7 @@ export default function SessionPage() {
             <span className="small muted">
               {mode === "demo"
                 ? "Local demo follow-up (recorded in browser state)"
-                : "Sent via POST /api/v1/sessions/{id}/messages"}
+                : "Persisted to PostgreSQL & answered by the durable worker gateway"}
             </span>
             <button
               type="submit"

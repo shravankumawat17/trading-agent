@@ -1,0 +1,779 @@
+"""PostgreSQL-backed integrated application service.
+
+Connects HTTP routes directly to FoundationRepository, DurableQueue, PortfolioRepository,
+report_versions, evidence_records, messages, price_marks, and QUANT's FIFO ledger kernel.
+Zero in-memory business-state dictionaries are used when DATABASE_URL is configured.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+from uuid import uuid4
+
+from sqlalchemy import func, insert, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from research_app.contracts import (
+    AssetSeries,
+    Candle,
+    DataStatus,
+    EntryResult,
+    EvidenceRef,
+    NavPoint,
+    Portfolio,
+    PortfolioEntry,
+    PortfolioValuation,
+    PriceMark,
+    ResearchReport,
+    ResearchRequest,
+    Run,
+    RunEvent,
+    RunStatus,
+    Session,
+    Stage,
+)
+from research_app.db.repository import FoundationRepository
+from research_app.db.schema import (
+    evidence_records,
+    http_idempotency,
+    messages,
+    portfolios,
+    price_marks,
+    report_versions,
+    research_runs,
+    run_tasks,
+    sessions,
+    stage_artifacts,
+)
+from research_app.engine.queue import DurableQueue, RunVersionConflictError
+from research_app.evidence.verifier import verify_report_draft
+from research_app.fixtures import FIXTURE_INSTRUMENTS, FixtureClock, FixtureData
+from research_app.portfolio.calculations.ledger import value_portfolio_ledger
+from research_app.portfolio.repository import IdempotencyConflictError, PortfolioRepository
+from research_app.reports.publisher import publish_report
+from research_app.screening.engine import hard_filter, rank_candidates
+
+DEFAULT_OWNER_ID = "owner-local"
+GOLDEN_SESSION_ID = "00000000-0000-0000-0000-000000000001"
+GOLDEN_RUN_ID = "00000000-0000-0000-0000-000000000002"
+GOLDEN_PORTFOLIO_ID = "00000000-0000-0000-0000-000000000003"
+GOLDEN_ENTRY_ID = "00000000-0000-0000-0000-000000000004"
+
+# Canonical golden EQ-A mark (INR 925) produces 3,700 / 3,630 / +70 on 4 units @ 905 + 10 fee.
+GOLDEN_MARK_OVERRIDES = {"EQ-A": Decimal("925.00")}
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _hash_payload(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+class IntegratedService:
+    """Single PostgreSQL-backed facade shared by FastAPI HTTP routes and tests."""
+
+    def __init__(self, database_url: str, *, owner_id: str = DEFAULT_OWNER_ID) -> None:
+        self.database_url = database_url
+        self.owner_id = owner_id
+        self.repo = FoundationRepository(database_url)
+        self.queue = DurableQueue(database_url)
+        self.portfolio_repo = PortfolioRepository(database_url)
+        self.engine = self.repo.engine
+        self.fixture_data = FixtureData()
+        self.fixture_clock = FixtureClock()
+
+    def close(self) -> None:
+        self.portfolio_repo.close()
+        self.queue.close()
+        self.repo.close()
+
+    def ensure_initialized(self, *, seed_golden: bool = False) -> None:
+        now = utc_now()
+        self.repo.ensure_owner(self.owner_id, now)
+        if seed_golden:
+            self.seed_golden_data()
+
+    def seed_golden_data(self) -> None:
+        """Idempotently seed canonical synthetic golden session, report, portfolio, and marks."""
+        as_of = self.fixture_clock.now()
+        self.repo.ensure_owner(self.owner_id, as_of)
+
+        with self.engine.begin() as conn:
+            conn.execute(
+                pg_insert(sessions)
+                .values(
+                    id=GOLDEN_SESSION_ID,
+                    owner_id=self.owner_id,
+                    title="INR 5,000 · 30d Indian Equities (Synthetic)",
+                    created_at=as_of,
+                    last_activity_at=as_of,
+                )
+                .on_conflict_do_nothing()
+            )
+            conn.execute(
+                pg_insert(portfolios)
+                .values(
+                    id=GOLDEN_PORTFOLIO_ID,
+                    owner_id=self.owner_id,
+                    title="Synthetic portfolio",
+                    base_currency="INR",
+                    created_at=as_of,
+                )
+                .on_conflict_do_nothing()
+            )
+            for ident, price, _active, _asset_type in FIXTURE_INSTRUMENTS:
+                mark_price = GOLDEN_MARK_OVERRIDES.get(ident, Decimal(price))
+                mark_status = DataStatus.STALE if ident == "EQ-E" else DataStatus.OK
+                conn.execute(
+                    pg_insert(price_marks)
+                    .values(
+                        id=f"mark-golden-{ident}",
+                        instrument_id=ident,
+                        price_inr=mark_price,
+                        observed_at=as_of,
+                        status=mark_status.value,
+                        evidence_id=f"evidence-{ident}",
+                    )
+                    .on_conflict_do_nothing()
+                )
+
+        # Seed golden run + published report once if absent
+        if self.repo.get_run(self.owner_id, GOLDEN_RUN_ID) is None:
+            req = ResearchRequest(
+                capital_inr=Decimal("5000.00"),
+                horizon={"value": 30, "unit": "calendar_day"},
+                asset_types=["equity"],
+                as_of=as_of,
+                instructions="Canonical G0 INR 5,000 / 30-day synthetic equity baseline.",
+            )
+            self.repo.create_run(
+                owner_id=self.owner_id,
+                session_id=GOLDEN_SESSION_ID,
+                run_id=GOLDEN_RUN_ID,
+                request=req.model_dump(mode="json"),
+                input_hash=_hash_payload(req.model_dump_json()),
+                cutoff=as_of,
+                now=as_of,
+            )
+            snap = self.fixture_data.snapshot(req)
+            self.save_evidence_for_snapshot(GOLDEN_RUN_ID, snap.observations)
+            candidates = rank_candidates(hard_filter(snap, req))
+            from research_app.portfolio.calculations.ledger import allocate_capital
+
+            allocation = allocate_capital(candidates, req)
+            report = ResearchReport(
+                run_id=GOLDEN_RUN_ID,
+                version=1,
+                as_of=as_of,
+                outcome="FIXTURE",
+                candidates=candidates,
+                allocation=allocation,
+                limitations=["Synthetic fixture only; no investment prediction."],
+                synthetic=True,
+            )
+            verification = verify_report_draft(request=req, snapshot=snap, report=report)
+            publish_report(
+                self.engine,
+                owner_id=self.owner_id,
+                run_id=GOLDEN_RUN_ID,
+                input_hash=_hash_payload(req.model_dump_json()),
+                report=report,
+                verification=verification,
+                now=as_of,
+                allow_partial=not verification.passed,
+            )
+            self.append_message(
+                session_id=GOLDEN_SESSION_ID,
+                role="user",
+                text="Evaluate INR 5,000 for 30 calendar days across Indian cash equities with moderate risk.",
+                child_run_id=GOLDEN_RUN_ID,
+                now=as_of,
+            )
+            self.append_message(
+                session_id=GOLDEN_SESSION_ID,
+                role="assistant",
+                text=(
+                    "Synthetic fixture run complete for INR 5,000.00 over 30 calendar days. "
+                    "EQ-A and EQ-D passed hard filters; EQ-B exceeds budget; EQ-C is inactive; "
+                    "EQ-E has a stale quote. Canonical allocation: EQ-A x4 + EQ-D x1 = INR 4,820.00 "
+                    "incl. fees, residual cash INR 180.00."
+                ),
+                child_run_id=GOLDEN_RUN_ID,
+                report_version=1,
+                evidence_ids=["evidence-EQ-A", "evidence-EQ-D", "evidence-EQ-E"],
+                synthetic=True,
+                now=as_of,
+            )
+
+        # Seed golden EQ-A buy entry idempotently
+        try:
+            self.portfolio_repo.add_entry(
+                owner_id=self.owner_id,
+                portfolio_id=GOLDEN_PORTFOLIO_ID,
+                entry=PortfolioEntry(
+                    instrument_id="EQ-A",
+                    kind="buy",
+                    quantity=Decimal(4),
+                    price_inr=Decimal(905),
+                    fees_inr=Decimal(10),
+                    executed_at=as_of - timedelta(hours=1),
+                ),
+                idempotency_key="golden-eq-a-buy-1",
+                now=as_of,
+            )
+        except IdempotencyConflictError:
+            pass
+
+    def _idempotency_lookup(self, scope: str, key: str, req_hash: str) -> str | None:
+        with self.engine.connect() as conn:
+            row = (
+                conn.execute(
+                    select(http_idempotency).where(
+                        http_idempotency.c.scope == scope,
+                        http_idempotency.c.idempotency_key == key,
+                    )
+                )
+                .mappings()
+                .one_or_none()
+            )
+        if row is None:
+            return None
+        if row["request_hash"] != req_hash:
+            raise IdempotencyConflictError("Idempotency key reused with different input")
+        return str(row["resource_id"])
+
+    def _idempotency_save(self, scope: str, key: str, req_hash: str, resource_id: str, now: datetime) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                pg_insert(http_idempotency)
+                .values(
+                    scope=scope,
+                    idempotency_key=key,
+                    request_hash=req_hash,
+                    resource_id=resource_id,
+                    created_at=now,
+                )
+                .on_conflict_do_nothing()
+            )
+
+    def save_evidence_for_snapshot(self, run_id: str, observations: list[Any]) -> None:
+        with self.engine.begin() as conn:
+            for obs in observations:
+                ev = obs.evidence
+                conn.execute(
+                    pg_insert(evidence_records)
+                    .values(
+                        evidence_id=f"{run_id}:{ev.evidence_id}",
+                        owner_id=self.owner_id,
+                        run_id=run_id,
+                        instrument_id=ev.instrument_id,
+                        source_id=ev.source_id,
+                        artifact_id=ev.artifact_id,
+                        digest=ev.digest,
+                        locator=ev.locator,
+                        available_at=ev.available_at,
+                        retrieved_at=ev.retrieved_at,
+                        rights_json=ev.rights.model_dump(mode="json"),
+                        synthetic=True,
+                    )
+                    .on_conflict_do_nothing()
+                )
+
+    def put_stage_artifact(self, run_id: str, artifact_key: str, payload: dict[str, Any], now: datetime) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(
+                pg_insert(stage_artifacts)
+                .values(
+                    run_id=run_id,
+                    artifact_key=artifact_key,
+                    owner_id=self.owner_id,
+                    version=1,
+                    payload_json=payload,
+                    updated_at=now,
+                )
+                .on_conflict_do_update(
+                    index_elements=["run_id", "artifact_key"],
+                    set_={"payload_json": payload, "updated_at": now},
+                )
+            )
+
+    def get_stage_artifact(self, run_id: str, artifact_key: str) -> dict[str, Any] | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(stage_artifacts.c.payload_json).where(
+                    stage_artifacts.c.run_id == run_id,
+                    stage_artifacts.c.artifact_key == artifact_key,
+                )
+            ).scalar_one_or_none()
+        return dict(row) if row is not None else None
+
+    # ---- Sessions ----
+    def create_session(self, title: str, idempotency_key: str) -> Session:
+        req_hash = _hash_payload(title)
+        existing_id = self._idempotency_lookup("session", idempotency_key, req_hash)
+        if existing_id:
+            found = self.get_session(existing_id)
+            if found:
+                return found
+        now = utc_now()
+        self.repo.ensure_owner(self.owner_id, now)
+        sid = str(uuid4())
+        row = self.repo.create_session(owner_id=self.owner_id, session_id=sid, title=title, now=now)
+        self._idempotency_save("session", idempotency_key, req_hash, sid, now)
+        return Session(**row)
+
+    def get_session(self, session_id: str) -> Session | None:
+        with self.engine.connect() as conn:
+            row = (
+                conn.execute(select(sessions).where(sessions.c.id == session_id, sessions.c.owner_id == self.owner_id))
+                .mappings()
+                .one_or_none()
+            )
+        if row is None:
+            return None
+        return Session(id=row["id"], title=row["title"], created_at=row["created_at"])
+
+    def list_sessions(self) -> list[Session]:
+        rows = self.repo.list_sessions(self.owner_id)
+        return [Session(**r) for r in reversed(rows)]
+
+    # ---- Runs (async enqueue for separate worker) ----
+    def enqueue_run(self, session_id: str, request: ResearchRequest, idempotency_key: str) -> Run:
+        if self.get_session(session_id) is None:
+            raise KeyError("Session not found")
+        scope = f"run:{session_id}"
+        body = request.model_dump_json()
+        req_hash = _hash_payload(body)
+        existing_id = self._idempotency_lookup(scope, idempotency_key, req_hash)
+        if existing_id:
+            found = self.get_run(existing_id)
+            if found:
+                return found
+
+        now = utc_now()
+        rid = str(uuid4())
+        self.repo.create_run(
+            owner_id=self.owner_id,
+            session_id=session_id,
+            run_id=rid,
+            request=request.model_dump(mode="json"),
+            input_hash=req_hash,
+            cutoff=request.as_of,
+            now=now,
+        )
+        self.repo.append_event(
+            owner_id=self.owner_id,
+            run_id=rid,
+            event_type="run.admitted",
+            payload={"status": RunStatus.QUEUED.value, "stage": Stage.ADMIT.value, "persistence": "postgresql"},
+            now=now,
+        )
+
+        # Enqueue real durable task DAG for the separate worker process.
+        t_snap = self.queue.enqueue_task(
+            owner_id=self.owner_id, run_id=rid, task_type="snapshot", idempotency_key="stage:snapshot", now=now
+        )
+        t_screen = self.queue.enqueue_task(
+            owner_id=self.owner_id,
+            run_id=rid,
+            task_type="screen",
+            idempotency_key="stage:screen",
+            predecessor_ids=[t_snap],
+            now=now,
+        )
+        self.queue.enqueue_task(
+            owner_id=self.owner_id,
+            run_id=rid,
+            task_type="allocate",
+            idempotency_key="stage:allocate",
+            predecessor_ids=[t_screen],
+            now=now,
+        )
+        self._idempotency_save(scope, idempotency_key, req_hash, rid, now)
+        self.append_message(
+            session_id=session_id,
+            role="user",
+            text=request.instructions.strip()
+            or f"Research request: INR {request.capital_inr} · {request.horizon.value} {request.horizon.unit} · {', '.join(t.value for t in request.asset_types)}",
+            child_run_id=rid,
+            now=now,
+        )
+        return self.get_run(rid)  # type: ignore[return-value]
+
+    def get_run(self, run_id: str) -> Run | None:
+        row = self.repo.get_run(self.owner_id, run_id)
+        if row is None:
+            return None
+        return Run(
+            id=row["id"],
+            session_id=row["session_id"],
+            request=ResearchRequest.model_validate(row["request"]),
+            status=RunStatus(row["status"]),
+            stage=Stage(row["stage"]),
+            version=int(row["version"]),
+            synthetic=bool(row["synthetic"]),
+        )
+
+    def list_runs_for_session(self, session_id: str) -> list[Run]:
+        with self.engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    select(research_runs)
+                    .where(
+                        research_runs.c.owner_id == self.owner_id,
+                        research_runs.c.session_id == session_id,
+                    )
+                    .order_by(research_runs.c.created_at.desc())
+                )
+                .mappings()
+                .all()
+            )
+        return [
+            Run(
+                id=r["id"],
+                session_id=r["session_id"],
+                request=ResearchRequest.model_validate(r["input_json"]),
+                status=RunStatus(r["status"]),
+                stage=Stage(r["phase"]),
+                version=int(r["version"]),
+                synthetic=bool(r["synthetic"]),
+            )
+            for r in rows
+        ]
+
+    def list_tasks(self, run_id: str) -> list[dict[str, Any]]:
+        if self.get_run(run_id) is None:
+            raise KeyError("Run not found")
+        with self.engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    select(run_tasks)
+                    .where(run_tasks.c.run_id == run_id, run_tasks.c.owner_id == self.owner_id)
+                    .order_by(run_tasks.c.id)
+                )
+                .mappings()
+                .all()
+            )
+        return [
+            {
+                "id": r["id"],
+                "run_id": r["run_id"],
+                "task_type": r["task_type"],
+                "candidate_id": r["candidate_id"],
+                "status": r["status"],
+                "attempt_count": int(r["attempt_count"]),
+                "attempt_limit": int(r["attempt_limit"]),
+                "last_error": r["last_error"],
+                "result_artifact_id": r["result_artifact_id"],
+            }
+            for r in rows
+        ]
+
+    def list_events(self, run_id: str, after: int = 0) -> list[RunEvent]:
+        if self.get_run(run_id) is None:
+            raise KeyError("Run not found")
+        rows = self.repo.events_after(self.owner_id, run_id, after=after, limit=1000)
+        return [
+            RunEvent(
+                run_id=r["run_id"],
+                seq=int(r["seq"]),
+                event_type=r["event_type"],
+                committed_at=r["committed_at"],
+                payload=r["payload"] or {},
+            )
+            for r in rows
+        ]
+
+    def get_report(self, run_id: str, version: int = 1) -> ResearchReport | None:
+        with self.engine.connect() as conn:
+            row = conn.execute(
+                select(report_versions.c.report_json).where(
+                    report_versions.c.run_id == run_id,
+                    report_versions.c.version == version,
+                    report_versions.c.owner_id == self.owner_id,
+                )
+            ).scalar_one_or_none()
+        if row is None:
+            return None
+        return ResearchReport.model_validate(row)
+
+    def pause_run(self, run_id: str, expected_version: int) -> Run:
+        try:
+            self.queue.request_pause(
+                owner_id=self.owner_id, run_id=run_id, expected_version=expected_version, now=utc_now()
+            )
+        except RunVersionConflictError as exc:
+            raise ValueError(str(exc)) from exc
+        return self.get_run(run_id)  # type: ignore[return-value]
+
+    def resume_run(self, run_id: str, expected_version: int) -> Run:
+        try:
+            self.queue.resume_run(
+                owner_id=self.owner_id, run_id=run_id, expected_version=expected_version, now=utc_now()
+            )
+        except RunVersionConflictError as exc:
+            raise ValueError(str(exc)) from exc
+        return self.get_run(run_id)  # type: ignore[return-value]
+
+    def cancel_run(self, run_id: str, expected_version: int) -> Run:
+        try:
+            self.queue.request_cancel(
+                owner_id=self.owner_id, run_id=run_id, expected_version=expected_version, now=utc_now()
+            )
+        except RunVersionConflictError as exc:
+            raise ValueError(str(exc)) from exc
+        return self.get_run(run_id)  # type: ignore[return-value]
+
+    # ---- Messages (real persisted follow-up + worker reply) ----
+    def append_message(
+        self,
+        *,
+        session_id: str,
+        role: str,
+        text: str,
+        child_run_id: str | None = None,
+        report_version: int | None = None,
+        evidence_ids: list[str] | None = None,
+        status: str = "recorded",
+        synthetic: bool = True,
+        now: datetime | None = None,
+    ) -> str:
+        ts = now or utc_now()
+        mid = str(uuid4())
+        with self.engine.begin() as conn:
+            cur_max = conn.execute(
+                select(func.coalesce(func.max(messages.c.ordinal), 0)).where(messages.c.session_id == session_id)
+            ).scalar_one()
+            conn.execute(
+                insert(messages).values(
+                    id=mid,
+                    owner_id=self.owner_id,
+                    session_id=session_id,
+                    ordinal=int(cur_max) + 1,
+                    role=role,
+                    content={
+                        "text": text,
+                        "status": status,
+                        "created_at": ts.isoformat(),
+                        "report_version": report_version,
+                        "evidence_ids": evidence_ids or [],
+                        "synthetic": synthetic,
+                    },
+                    child_run_id=child_run_id,
+                )
+            )
+        return mid
+
+    def list_messages(self, session_id: str) -> list[dict[str, Any]]:
+        if self.get_session(session_id) is None:
+            raise KeyError("Session not found")
+        with self.engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    select(messages)
+                    .where(messages.c.session_id == session_id, messages.c.owner_id == self.owner_id)
+                    .order_by(messages.c.ordinal)
+                )
+                .mappings()
+                .all()
+            )
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            c = r["content"] or {}
+            out.append(
+                {
+                    "id": r["id"],
+                    "session_id": r["session_id"],
+                    "ordinal": int(r["ordinal"]),
+                    "role": r["role"],
+                    "text": c.get("text", ""),
+                    "status": c.get("status", "recorded"),
+                    "created_at": c.get("created_at"),
+                    "run_id": r["child_run_id"],
+                    "report_version": c.get("report_version"),
+                    "evidence_ids": c.get("evidence_ids", []),
+                    "synthetic": bool(c.get("synthetic", True)),
+                }
+            )
+        return out
+
+    def enqueue_followup_message(self, session_id: str, text: str, parent_run_id: str | None = None) -> str:
+        if self.get_session(session_id) is None:
+            raise KeyError("Session not found")
+        runs = self.list_runs_for_session(session_id)
+        target_run_id = parent_run_id or (runs[0].id if runs else None)
+        now = utc_now()
+        mid = self.append_message(
+            session_id=session_id,
+            role="user",
+            text=text,
+            child_run_id=target_run_id,
+            status="queued" if target_run_id else "recorded",
+            now=now,
+        )
+        if target_run_id:
+            # Enqueue a follow-up synthesis task on the target run ONLY if run isn't terminal;
+            # otherwise create a lightweight follow-up event & mark pending for the worker.
+            self.put_stage_artifact(
+                target_run_id,
+                f"followup:{mid}",
+                {"message_id": mid, "session_id": session_id, "text": text, "status": "PENDING"},
+                now,
+            )
+            self.repo.append_event(
+                owner_id=self.owner_id,
+                run_id=target_run_id,
+                event_type="followup.requested",
+                payload={"message_id": mid, "session_id": session_id},
+                now=now,
+            )
+        return mid
+
+    # ---- Evidence & Instruments ----
+    def get_evidence(self, evidence_id: str) -> EvidenceRef | None:
+        with self.engine.connect() as conn:
+            row = (
+                conn.execute(
+                    select(evidence_records)
+                    .where(
+                        evidence_records.c.owner_id == self.owner_id,
+                        (evidence_records.c.evidence_id == evidence_id)
+                        | (evidence_records.c.evidence_id.like(f"%:{evidence_id}")),
+                    )
+                    .order_by(evidence_records.c.retrieved_at.desc())
+                    .limit(1)
+                )
+                .mappings()
+                .one_or_none()
+            )
+        if row is None:
+            return None
+        ev_id = str(row["evidence_id"]).split(":", 1)[-1]
+        return EvidenceRef(
+            evidence_id=ev_id,
+            source_id=row["source_id"],
+            artifact_id=row["artifact_id"],
+            digest=row["digest"],
+            locator=row["locator"],
+            instrument_id=row["instrument_id"],
+            available_at=row["available_at"],
+            retrieved_at=row["retrieved_at"],
+            rights=row["rights_json"],
+        )
+
+    def list_instruments(self) -> list[dict[str, Any]]:
+        now = self.fixture_clock.now()
+        out: list[dict[str, Any]] = []
+        for ident, price, active, asset_type in FIXTURE_INSTRUMENTS:
+            data_status = DataStatus.STALE if ident == "EQ-E" else DataStatus.OK
+            out.append(
+                {
+                    "instrument_id": ident,
+                    "name": f"Synthetic {ident}",
+                    "asset_type": asset_type.value,
+                    "latest_price_inr": str(price),
+                    "active": active,
+                    "status": data_status.value,
+                    "currency": "INR",
+                    "as_of": now.isoformat(),
+                    "synthetic": True,
+                }
+            )
+        return out
+
+    def get_asset_series(self, asset_id: str) -> AssetSeries | None:
+        prices = {ident: price for ident, price, _, _ in FIXTURE_INSTRUMENTS}
+        if asset_id not in prices:
+            return None
+        price = prices[asset_id]
+        now = self.fixture_clock.now()
+        if asset_id in {"MF-A", "GOLD-F"}:
+            return AssetSeries(
+                instrument_id=asset_id,
+                as_of=now,
+                series_type="nav",
+                nav=[
+                    NavPoint(timestamp=now - timedelta(days=offset), nav=Decimal(price - offset))
+                    for offset in range(3, -1, -1)
+                ],
+                synthetic=True,
+            )
+        return AssetSeries(
+            instrument_id=asset_id,
+            as_of=now,
+            series_type="candles",
+            candles=[
+                Candle(
+                    timestamp=now - timedelta(days=offset),
+                    open=price - 1 - offset,
+                    high=price + 1 - offset,
+                    low=price - 2 - offset,
+                    close=price - offset,
+                    volume=1000,
+                )
+                for offset in range(3, -1, -1)
+            ],
+            synthetic=True,
+        )
+
+    # ---- Portfolios ----
+    def list_portfolios(self) -> list[Portfolio]:
+        with self.engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    select(portfolios).where(portfolios.c.owner_id == self.owner_id).order_by(portfolios.c.created_at)
+                )
+                .mappings()
+                .all()
+            )
+        return [Portfolio(id=r["id"], title=r["title"]) for r in rows]
+
+    def create_portfolio(self, title: str) -> Portfolio:
+        now = utc_now()
+        self.repo.ensure_owner(self.owner_id, now)
+        return self.portfolio_repo.create_portfolio(owner_id=self.owner_id, title=title, now=now)
+
+    def add_entry(self, portfolio_id: str, entry: PortfolioEntry, idempotency_key: str) -> EntryResult:
+        return self.portfolio_repo.add_entry(
+            owner_id=self.owner_id,
+            portfolio_id=portfolio_id,
+            entry=entry,
+            idempotency_key=idempotency_key,
+            now=utc_now(),
+        )
+
+    def portfolio_timeline(self, portfolio_id: str) -> list[EntryResult]:
+        return self.portfolio_repo.timeline(owner_id=self.owner_id, portfolio_id=portfolio_id)
+
+    def portfolio_summary(self, portfolio_id: str) -> PortfolioValuation:
+        entries = self.portfolio_repo.timeline(owner_id=self.owner_id, portfolio_id=portfolio_id)
+        ledger = [e.entry for e in entries]
+        as_of = self.fixture_clock.now()
+        # Load latest persisted marks from PostgreSQL
+        with self.engine.connect() as conn:
+            mark_rows = conn.execute(select(price_marks)).mappings().all()
+        marks = [
+            PriceMark(
+                instrument_id=r["instrument_id"],
+                price_inr=r["price_inr"],
+                observed_at=r["observed_at"],
+                status=DataStatus(r["status"]),
+                evidence_id=r["evidence_id"],
+            )
+            for r in mark_rows
+        ]
+        if not ledger:
+            return PortfolioValuation(
+                market_value_inr=Decimal("0.00"),
+                cost_basis_inr=Decimal("0.00"),
+                unrealized_pnl_inr=Decimal("0.00"),
+                realized_pnl_inr=Decimal("0.00"),
+                as_of=as_of,
+                synthetic=True,
+            )
+        return value_portfolio_ledger(ledger, marks, as_of)

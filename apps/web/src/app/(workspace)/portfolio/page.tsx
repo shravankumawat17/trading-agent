@@ -17,6 +17,7 @@ export default function PortfolioPage() {
   const [entries, setEntries] = useState<EntryResult[]>([]);
   const [valuation, setValuation] = useState<PortfolioValuation | null>(null);
   const [valuationNote, setValuationNote] = useState<string | null>(null);
+  const [activePortfolioId, setActivePortfolioId] = useState<string>(DEMO_PORTFOLIO_ID);
   const [instrumentId, setInstrumentId] = useState("EQ-A");
   const [kind, setKind] = useState<PortfolioEntry["kind"]>("buy");
   const [quantity, setQuantity] = useState("4");
@@ -39,12 +40,21 @@ export default function PortfolioPage() {
 
     const client = createApiClient();
     try {
+      let pid = activePortfolioId;
+      const pListRes = await fetch("/api/v1/portfolios", { cache: "no-store" });
+      if (pListRes.ok) {
+        const pData = (await pListRes.json()) as { items?: Array<{ id: string; title: string }> };
+        if (pData.items && pData.items.length > 0) {
+          pid = pData.items[0].id;
+          setActivePortfolioId(pid);
+        }
+      }
       const [sumRes, tlRes] = await Promise.all([
         client.GET("/api/v1/portfolios/{portfolio_id}/summary", {
-          params: { path: { portfolio_id: DEMO_PORTFOLIO_ID } },
+          params: { path: { portfolio_id: pid } },
         }),
         client.GET("/api/v1/portfolios/{portfolio_id}/timeline", {
-          params: { path: { portfolio_id: DEMO_PORTFOLIO_ID } },
+          params: { path: { portfolio_id: pid } },
         }),
       ]);
       if (tlRes.data) setEntries(tlRes.data);
@@ -60,7 +70,7 @@ export default function PortfolioPage() {
       const parsed = parseApiError(err, 0);
       setError(`${parsed.code}: ${parsed.message}`);
     }
-  }, [mode]);
+  }, [mode, activePortfolioId]);
 
   useEffect(() => {
     loadPortfolio();
@@ -107,7 +117,7 @@ export default function PortfolioPage() {
       const client = createApiClient();
       const res = await client.POST("/api/v1/portfolios/{portfolio_id}/entries", {
         params: {
-          path: { portfolio_id: DEMO_PORTFOLIO_ID },
+          path: { portfolio_id: activePortfolioId },
           header: { "Idempotency-Key": createIdempotencyKey("entry") },
         },
         body: entryBody,
