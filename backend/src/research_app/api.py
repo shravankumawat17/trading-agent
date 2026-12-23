@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from datetime import timedelta
 from decimal import Decimal
 from uuid import uuid4
@@ -12,6 +13,7 @@ from .contracts import (
     AssetSeries,
     CandidatePage,
     Candle,
+    DataStatus,
     EntryResult,
     ErrorEnvelope,
     EventPage,
@@ -23,6 +25,7 @@ from .contracts import (
     PortfolioCreate,
     PortfolioEntry,
     PortfolioValuation,
+    PriceMark,
     ResearchReport,
     ResearchRequest,
     Run,
@@ -35,6 +38,7 @@ from .contracts import (
     Stage,
 )
 from .fixtures import FIXTURE_INSTRUMENTS, FixtureClock, FixtureData, FixtureModel, FixtureQuant
+from .portfolio.calculations.ledger import value_portfolio_ledger
 
 ERRORS = {
     400: {"model": ErrorEnvelope},
@@ -45,11 +49,13 @@ ERRORS = {
 }
 
 
-def create_app() -> FastAPI:
+def create_app(*, seed_golden: bool | None = None) -> FastAPI:
+    if seed_golden is None:
+        seed_golden = os.getenv("SEED_GOLDEN_FIXTURE", "0") == "1"
     app = FastAPI(
         title="Indian Investment Research Foundation",
         version="1.0.0",
-        description="G0 fixture API. All prices and reports are synthetic; no live research workflow.",
+        description="Integrated research API (fixture data + QUANT ledger + durable CORE contracts).",
         servers=[{"url": "/"}],
     )
     clock = FixtureClock()
@@ -319,6 +325,18 @@ def create_app() -> FastAPI:
                 as_of=clock.now(),
                 synthetic=True,
             )
+        if ledger:
+            marks = [
+                PriceMark(
+                    instrument_id=ident,
+                    price_inr=Decimal(price),
+                    observed_at=clock.now(),
+                    status=DataStatus.OK if status == DataStatus.OK else DataStatus.STALE,
+                    evidence_id=f"evidence-{ident}",
+                )
+                for ident, price, _, status in FIXTURE_INSTRUMENTS
+            ]
+            return value_portfolio_ledger(ledger, marks, clock.now())
         raise HTTPException(503, "General portfolio calculation reserved for QUANT")
 
     @app.get("/api/v1/portfolios/{portfolio_id}/timeline", response_model=list[EntryResult], responses=ERRORS)
@@ -326,6 +344,67 @@ def create_app() -> FastAPI:
         if portfolio_id not in entries:
             raise HTTPException(404, "Portfolio not found")
         return entries[portfolio_id]
+
+    if seed_golden:
+        sid = "00000000-0000-0000-0000-000000000001"
+        rid = "00000000-0000-0000-0000-000000000002"
+        pid = "00000000-0000-0000-0000-000000000003"
+        eid = "00000000-0000-0000-0000-000000000004"
+        now = clock.now()
+        req = ResearchRequest(
+            capital_inr=Decimal("5000.00"),
+            horizon={"value": 30, "unit": "calendar_day"},
+            asset_types=["equity"],
+            as_of=now,
+        )
+        sessions[sid] = Session(id=sid, title="INR 5,000 · 30d Indian Equities (Synthetic)", created_at=now)
+        snapshot = data.snapshot(req)
+        candidates = quant.screen(snapshot, req)
+        allocation = quant.allocate(candidates, req)
+        events[rid] = [
+            RunEvent(
+                run_id=rid,
+                seq=1,
+                event_type="run.admitted",
+                committed_at=now,
+                payload={"status": "QUEUED", "stage": "ADMIT"},
+            ),
+            RunEvent(
+                run_id=rid, seq=2, event_type="screen.completed", committed_at=now, payload={"count": len(candidates)}
+            ),
+            RunEvent(
+                run_id=rid,
+                seq=3,
+                event_type="report.fixture_published",
+                committed_at=now,
+                payload={"version": 1, "synthetic": True},
+            ),
+        ]
+        reports[rid] = ResearchReport(
+            run_id=rid,
+            version=1,
+            as_of=now,
+            outcome="FIXTURE",
+            candidates=candidates,
+            allocation=allocation,
+            limitations=["Synthetic fixture only; no investment prediction."],
+            synthetic=True,
+        )
+        runs[rid] = Run(id=rid, session_id=sid, request=req, status=RunStatus.COMPLETE, stage=Stage.PUBLISH)
+        portfolios[pid] = Portfolio(id=pid, title="Synthetic portfolio")
+        entries[pid] = [
+            EntryResult(
+                id=eid,
+                entry=PortfolioEntry(
+                    instrument_id="EQ-A",
+                    kind="buy",
+                    quantity=Decimal(4),
+                    price_inr=Decimal(905),
+                    fees_inr=Decimal(10),
+                    executed_at=now - timedelta(hours=1),
+                ),
+            )
+        ]
 
     return app
 

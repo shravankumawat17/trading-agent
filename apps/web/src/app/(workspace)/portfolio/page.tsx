@@ -158,7 +158,11 @@ export default function PortfolioPage() {
           <div className="kpi">
             <span className="kpi-label">Market Value</span>
             <span className="kpi-value">{formatInr(valuation.market_value_inr)}</span>
-            <span className="small muted">Mark: INR 925.00 (synthetic)</span>
+            <span className="small muted">
+              {entries.length === 1 && entries[0].entry.instrument_id === "EQ-A"
+                ? "Mark: INR 925.00 (synthetic)"
+                : "QUANT FIFO marks (synthetic)"}
+            </span>
           </div>
           <div className="kpi">
             <span className="kpi-label">Invested Cost Basis</span>
@@ -167,7 +171,22 @@ export default function PortfolioPage() {
           </div>
           <div className="kpi">
             <span className="kpi-label">Unrealized P&amp;L</span>
-            <span className="kpi-value text-pos">▲ {formatInr(valuation.unrealized_pnl_inr)}</span>
+            <span
+              className={`kpi-value ${
+                Number(valuation.unrealized_pnl_inr) > 0
+                  ? "text-pos"
+                  : Number(valuation.unrealized_pnl_inr) < 0
+                    ? "text-neg"
+                    : ""
+              }`}
+            >
+              {Number(valuation.unrealized_pnl_inr) > 0
+                ? "▲ "
+                : Number(valuation.unrealized_pnl_inr) < 0
+                  ? "▼ "
+                  : ""}
+              {formatInr(valuation.unrealized_pnl_inr)}
+            </span>
             <span className="small muted">Before exit costs</span>
           </div>
           <div className="kpi">
