@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from .contracts import (
     AssetSeries,
@@ -39,6 +39,7 @@ from .contracts import (
     Stage,
 )
 from .fixtures import FIXTURE_INSTRUMENTS, FixtureClock, FixtureData, FixtureModel, FixtureQuant
+from .ingestion.upstox_auth import UpstoxAuthError, UpstoxAuthManager, load_ignored_env_file
 from .portfolio.calculations.ledger import value_portfolio_ledger
 from .portfolio.repository import IdempotencyConflictError
 from .runtime.service import IntegratedService
@@ -52,7 +53,14 @@ ERRORS = {
 }
 
 
-def create_app(*, database_url: str | None = None, seed_golden: bool | None = None) -> FastAPI:
+def create_app(
+    *,
+    database_url: str | None = None,
+    seed_golden: bool | None = None,
+    upstox_auth: UpstoxAuthManager | None = None,
+) -> FastAPI:
+    load_ignored_env_file()
+    auth_mgr = upstox_auth or UpstoxAuthManager()
     effective_db_url = database_url if database_url is not None else os.getenv("DATABASE_URL")
     if seed_golden is None:
         seed_golden = os.getenv("SEED_GOLDEN_FIXTURE", "0") == "1"
@@ -534,6 +542,62 @@ def create_app(*, database_url: str | None = None, seed_golden: bool | None = No
         if portfolio_id not in entries:
             raise HTTPException(404, "Portfolio not found")
         return entries[portfolio_id]
+
+    # ---- Upstox read-only provider authorization & status (zero secrets exposed) ----
+    @app.get("/api/v1/providers/upstox/status")
+    def upstox_status() -> dict[str, Any]:
+        return auth_mgr.status()
+
+    @app.post("/api/v1/providers/upstox/authorize", responses=ERRORS)
+    def upstox_authorize() -> dict[str, str]:
+        try:
+            return auth_mgr.create_authorization_url()
+        except UpstoxAuthError as exc:
+            raise HTTPException(exc.http_status, exc.message) from exc
+
+    @app.get("/api/v1/providers/upstox/callback", response_class=HTMLResponse)
+    def upstox_callback(
+        code: str | None = Query(default=None),
+        state: str | None = Query(default=None),
+        error: str | None = Query(default=None),
+        error_description: str | None = Query(default=None),
+    ):
+        try:
+            st = auth_mgr.handle_callback(code=code, state=state, error=error, error_description=error_description)
+            return HTMLResponse(
+                status_code=200,
+                content=(
+                    "<!doctype html><html><body style='font-family:system-ui;padding:32px'>"
+                    "<h1>Upstox Authorized (Read-Only)</h1>"
+                    f"<p>Status: <strong>{st['status']}</strong></p>"
+                    f"<p>Expires at: {st['expires_at'] or 'Analytics token'}</p>"
+                    "<p>No token or secret is shown here. You may close this tab and return to Settings.</p>"
+                    "</body></html>"
+                ),
+            )
+        except UpstoxAuthError as exc:
+            return HTMLResponse(
+                status_code=exc.http_status,
+                content=(
+                    "<!doctype html><html><body style='font-family:system-ui;padding:32px'>"
+                    "<h1>Upstox Authorization Failed</h1>"
+                    f"<p>Code: <code>{exc.code}</code></p>"
+                    f"<p>{exc.message}</p>"
+                    "<p>Return to Settings to try again.</p>"
+                    "</body></html>"
+                ),
+            )
+
+    @app.post("/api/v1/providers/upstox/disconnect")
+    def upstox_disconnect() -> dict[str, Any]:
+        return auth_mgr.disconnect()
+
+    @app.post("/api/v1/providers/upstox/check", responses=ERRORS)
+    def upstox_check(instrument_key: str = Query(default="NSE_EQ|INE002A01018")) -> dict[str, Any]:
+        try:
+            return auth_mgr.probe_quote(instrument_key=instrument_key)
+        except UpstoxAuthError as exc:
+            raise HTTPException(exc.http_status, exc.message) from exc
 
     if seed_golden and pg_service is None:
         sid = "00000000-0000-0000-0000-000000000001"
