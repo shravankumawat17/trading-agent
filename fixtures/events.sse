@@ -1,0 +1,12 @@
+id: 1
+event: run.admitted
+data: {"run_id":"00000000-0000-0000-0000-000000000002","seq":1,"event_type":"run.admitted","committed_at":"2026-12-21T10:00:00Z","payload":{"status":"QUEUED","stage":"ADMIT"}}
+
+id: 2
+event: screen.completed
+data: {"run_id":"00000000-0000-0000-0000-000000000002","seq":2,"event_type":"screen.completed","committed_at":"2026-12-21T10:00:00Z","payload":{"count":5}}
+
+id: 3
+event: report.fixture_published
+data: {"run_id":"00000000-0000-0000-0000-000000000002","seq":3,"event_type":"report.fixture_published","committed_at":"2026-12-21T10:00:00Z","payload":{"version":1,"synthetic":true}}
+

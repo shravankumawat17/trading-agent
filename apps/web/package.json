@@ -1,0 +1,33 @@
+{
+  "name": "stock-predictor-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/next.mjs dev --hostname 127.0.0.1",
+    "build": "node scripts/next.mjs build",
+    "start": "node scripts/next.mjs start --hostname 127.0.0.1",
+    "lint": "biome lint .",
+    "test": "node --test scripts/api-smoke.test.mjs",
+    "typecheck": "node scripts/next.mjs typegen && tsc --noEmit",
+    "generate:api": "openapi-typescript ../../contracts/openapi.json -o src/api/generated/schema.ts",
+    "check:api": "openapi-typescript ../../contracts/openapi.json -o src/api/generated/schema.ts --check"
+  },
+  "dependencies": {
+    "next": "16.3.8",
+    "openapi-fetch": "0.17.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@biomejs/biome": "2.6.11",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}

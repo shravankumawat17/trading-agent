@@ -1,0 +1,300 @@
+{
+  "entry": {
+    "entry": {
+      "executed_at": "2026-12-21T09:00:00Z",
+      "fees_inr": "10",
+      "instrument_id": "EQ-A",
+      "kind": "buy",
+      "original_entry_id": null,
+      "price_inr": "905",
+      "quantity": "4",
+      "report_id": null
+    },
+    "id": "00000000-0000-0000-0000-000000000004"
+  },
+  "equity_series": {
+    "as_of": "2026-12-21T10:00:00Z",
+    "candles": [
+      {
+        "close": "897",
+        "high": "898",
+        "low": "895",
+        "open": "896",
+        "timestamp": "2026-12-18T10:00:00Z",
+        "volume": "1000"
+      },
+      {
+        "close": "898",
+        "high": "899",
+        "low": "896",
+        "open": "897",
+        "timestamp": "2026-12-19T10:00:00Z",
+        "volume": "1000"
+      },
+      {
+        "close": "899",
+        "high": "900",
+        "low": "897",
+        "open": "898",
+        "timestamp": "2026-12-20T10:00:00Z",
+        "volume": "1000"
+      },
+      {
+        "close": "900",
+        "high": "901",
+        "low": "898",
+        "open": "899",
+        "timestamp": "2026-12-21T10:00:00Z",
+        "volume": "1000"
+      }
+    ],
+    "instrument_id": "EQ-A",
+    "nav": [],
+    "series_type": "candles",
+    "synthetic": true
+  },
+  "events": {
+    "items": [
+      {
+        "committed_at": "2026-12-21T10:00:00Z",
+        "event_type": "run.admitted",
+        "payload": {
+          "stage": "ADMIT",
+          "status": "QUEUED"
+        },
+        "run_id": "00000000-0000-0000-0000-000000000002",
+        "seq": 1
+      },
+      {
+        "committed_at": "2026-12-21T10:00:00Z",
+        "event_type": "screen.completed",
+        "payload": {
+          "count": 5
+        },
+        "run_id": "00000000-0000-0000-0000-000000000002",
+        "seq": 2
+      },
+      {
+        "committed_at": "2026-12-21T10:00:00Z",
+        "event_type": "report.fixture_published",
+        "payload": {
+          "synthetic": true,
+          "version": 1
+        },
+        "run_id": "00000000-0000-0000-0000-000000000002",
+        "seq": 3
+      }
+    ]
+  },
+  "evidence": {
+    "artifact_id": "fixture-EQ-A",
+    "available_at": "2026-12-21T10:00:00Z",
+    "digest": "da6695b6dec319ef32890f05594f9685b64e965625c7a7d13bca3fed0f4b963e",
+    "evidence_id": "evidence-EQ-A",
+    "instrument_id": "EQ-A",
+    "locator": "synthetic quote",
+    "retrieved_at": "2026-12-21T10:00:00Z",
+    "rights": {
+      "export": false,
+      "hosted_model": false,
+      "local_model": true,
+      "local_storage": true,
+      "owner_display": true,
+      "policy_version": "1",
+      "source_id": "synthetic",
+      "terms_uri": null
+    },
+    "source_id": "synthetic",
+    "source_url": null
+  },
+  "nav_series": {
+    "as_of": "2026-12-21T10:00:00Z",
+    "candles": [],
+    "instrument_id": "MF-A",
+    "nav": [
+      {
+        "nav": "247",
+        "timestamp": "2026-12-18T10:00:00Z"
+      },
+      {
+        "nav": "248",
+        "timestamp": "2026-12-19T10:00:00Z"
+      },
+      {
+        "nav": "249",
+        "timestamp": "2026-12-20T10:00:00Z"
+      },
+      {
+        "nav": "250",
+        "timestamp": "2026-12-21T10:00:00Z"
+      }
+    ],
+    "series_type": "nav",
+    "synthetic": true
+  },
+  "portfolio": {
+    "id": "00000000-0000-0000-0000-000000000003",
+    "title": "Synthetic portfolio"
+  },
+  "report": {
+    "allocation": {
+      "capital_inr": "5000.00",
+      "cash_left_inr": "180.00",
+      "method": "synthetic_fixture_only",
+      "positions": [
+        {
+          "cost_inr": "3600",
+          "fees_inr": "10",
+          "instrument_id": "EQ-A",
+          "price_inr": "900",
+          "quantity": "4"
+        },
+        {
+          "cost_inr": "1200",
+          "fees_inr": "10",
+          "instrument_id": "EQ-D",
+          "price_inr": "1200",
+          "quantity": "1"
+        }
+      ],
+      "synthetic": true
+    },
+    "as_of": "2026-12-21T10:00:00Z",
+    "candidates": [
+      {
+        "eligible": true,
+        "evidence_ids": [
+          "evidence-EQ-A"
+        ],
+        "instrument_id": "EQ-A",
+        "price_inr": "900",
+        "rank": null,
+        "reason_code": "ELIGIBLE",
+        "score": null,
+        "stage": "HARD_FILTER",
+        "status": "eligible"
+      },
+      {
+        "eligible": false,
+        "evidence_ids": [
+          "evidence-EQ-B"
+        ],
+        "instrument_id": "EQ-B",
+        "price_inr": "6000",
+        "rank": null,
+        "reason_code": "MINIMUM_COST_EXCEEDS_BUDGET",
+        "score": null,
+        "stage": "HARD_FILTER",
+        "status": "excluded"
+      },
+      {
+        "eligible": false,
+        "evidence_ids": [
+          "evidence-EQ-C"
+        ],
+        "instrument_id": "EQ-C",
+        "price_inr": "400",
+        "rank": null,
+        "reason_code": "NOT_TRADABLE",
+        "score": null,
+        "stage": "HARD_FILTER",
+        "status": "excluded"
+      },
+      {
+        "eligible": true,
+        "evidence_ids": [
+          "evidence-EQ-D"
+        ],
+        "instrument_id": "EQ-D",
+        "price_inr": "1200",
+        "rank": null,
+        "reason_code": "ELIGIBLE",
+        "score": null,
+        "stage": "HARD_FILTER",
+        "status": "eligible"
+      },
+      {
+        "eligible": false,
+        "evidence_ids": [
+          "evidence-EQ-E"
+        ],
+        "instrument_id": "EQ-E",
+        "price_inr": "500",
+        "rank": null,
+        "reason_code": "STALE_QUOTE",
+        "score": null,
+        "stage": "HARD_FILTER",
+        "status": "data_limited"
+      }
+    ],
+    "claims": [],
+    "limitations": [
+      "Synthetic fixture only; no investment prediction."
+    ],
+    "outcome": "FIXTURE",
+    "run_id": "00000000-0000-0000-0000-000000000002",
+    "synthetic": true,
+    "version": 1
+  },
+  "request": {
+    "as_of": "2026-12-21T10:00:00Z",
+    "asset_types": [
+      "equity"
+    ],
+    "capital_inr": "5000.00",
+    "horizon": {
+      "unit": "calendar_day",
+      "value": 30
+    }
+  },
+  "run": {
+    "id": "00000000-0000-0000-0000-000000000002",
+    "request": {
+      "allow_cash": true,
+      "as_of": "2026-12-21T10:00:00Z",
+      "asset_types": [
+        "equity"
+      ],
+      "budget": {
+        "max_model_calls": 40,
+        "max_model_tokens": 48000,
+        "max_provider_calls": 250,
+        "paid_inr": "0.00",
+        "wall_limit_seconds": 3600
+      },
+      "capital_inr": "5000.00",
+      "excluded_instruments": [],
+      "horizon": {
+        "unit": "calendar_day",
+        "value": 30
+      },
+      "instructions": "",
+      "instrument_ids": [],
+      "max_loss_inr": null,
+      "maximum_positions": 3,
+      "objective": "risk_adjusted_opportunity",
+      "parent_run_id": null,
+      "risk": "moderate",
+      "sectors": []
+    },
+    "session_id": "00000000-0000-0000-0000-000000000001",
+    "stage": "PUBLISH",
+    "status": "COMPLETE",
+    "synthetic": true,
+    "version": 1
+  },
+  "session": {
+    "created_at": "2026-12-21T10:00:00Z",
+    "id": "00000000-0000-0000-0000-000000000001",
+    "title": "Synthetic research"
+  },
+  "summary": {
+    "as_of": "2026-12-21T10:00:00Z",
+    "cost_basis_inr": "3630",
+    "market_value_inr": "3700",
+    "realized_pnl_inr": "0",
+    "synthetic": true,
+    "unrealized_pnl_inr": "70"
+  },
+  "synthetic": true
+}

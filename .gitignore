@@ -1,0 +1,15 @@
+.venv/
+node_modules/
+.next/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.local/
+artifacts/
+coverage/
+*.log
