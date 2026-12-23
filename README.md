@@ -1,10 +1,57 @@
-# Indian Investment Research Agent — G0 foundation
+# RupeeLens — Private Indian Investment Research Agent
 
-Private, local-first web application. G0 supplies canonical contracts and runnable synthetic examples for independent development. It has no live provider, paid inference, or trading execution. The durable production research flow is the CORE C1–C4 work package.
+A private, local-first, evidence-first web application for an individual Indian investor to evaluate **Indian cash equities, ETFs, open-ended mutual funds, and commodity ETFs/FoFs** within an exact INR budget and horizon.
 
-## Setup and run
+> **Status:** All four engineering lanes (`DATA`, `QUANT`, `CORE`, `WEB`) are integrated on `main` and verified offline/synthetic end-to-end (`73 PASS, 0 FAIL, 2 externally pending live credentials`). No live market data, paid inference, or brokerage order execution is enabled by default.
 
-From the repository root, install pinned dependencies:
+---
+
+## Screenshots
+
+### Home & Structured Research Intake (with live 3D Spline robot + offline SVG fallback)
+![RupeeLens Home with 3D Robot](handoffs/web/screenshots/audit-01-home-robot-6s.png)
+
+### Integrated Research Run Report (`Fixture API · Synthetic`)
+![Integrated Research Run Report](handoffs/integration/screenshots/01-integrated-run-report-1440.png)
+
+### Asset Explorer — OHLC Candlesticks, Volume & Watchlist
+![Asset Explorer EQ-A Light Mode](handoffs/integration/screenshots/02-integrated-asset-eq-a-1440.png)
+
+### Asset Explorer — Dark Mode & Mutual Fund NAV Line Chart
+| Dark Mode (`EQ-A`) | Mutual Fund NAV (`MF-A`, never fabricated candles) |
+|---|---|
+| ![Asset Explorer Dark Mode](handoffs/web/screenshots/audit-03-asset-dark.png) | ![Mutual Fund NAV Chart](handoffs/web/screenshots/05-asset-mf-a-1440.png) |
+
+### Portfolio Ledger — Golden Fixture vs Live QUANT FIFO Valuation
+| Golden Fixture (`INR 3,700 / 3,630 / +70`) | Live QUANT FIFO (`INR 4,800 / 4,840 / -40`) |
+|---|---|
+| ![Portfolio Golden Valuation](handoffs/integration/screenshots/03-integrated-portfolio-golden-1440.png) | ![Portfolio QUANT FIFO Valuation](handoffs/integration/screenshots/04-integrated-portfolio-quant-1440.png) |
+
+### Session Chat, Settings & Mobile Responsiveness
+| Research Session Chat | Mobile Layout (`390×844`) |
+|---|---|
+| ![Research Session Chat](handoffs/web/screenshots/07-session-chat-1440.png) | ![Mobile Portfolio](handoffs/integration/screenshots/05-integrated-portfolio-mobile-390.png) |
+
+Browse the full screenshot index in [handoffs/web/screenshots/INDEX.md](handoffs/web/screenshots/INDEX.md).
+
+---
+
+## Architecture & Lanes
+
+| Lane | Scope | Key Modules |
+|---|---|---|
+| **CORE** | Durable PostgreSQL FSM/queue, leasing/fencing, tool security, verifier, immutable reports, ledger persistence | `backend/src/research_app/{engine,evidence,reports,tools,models,entitlements,db}/`, `backend/migrations/versions/0002_core_c1_c4.py` |
+| **DATA** | Instrument master, aliases, calendar, Upstox read-only adapter (offline-verified), manual AMFI/filings/macro imports, rights gating | `backend/src/research_app/{ingestion,instruments}/` |
+| **QUANT** | Pure `Decimal` money math, corporate actions, indicators, asset metrics, hard filter/ranking, whole-unit allocation, FIFO portfolio ledger | `backend/src/research_app/{quant,assets,screening,evaluations}/`, `backend/src/research_app/portfolio/calculations/ledger.py` |
+| **WEB** | Light-first React `19.3.1` / Next.js `16.3.8` workstation with standalone Demo mode & live `/api/v1/*` transport, interactive charts, 3D hero robot | `apps/web/src/` |
+
+Frozen contract baseline: **`g0-contract-v1`** (`9e43a20`, OpenAPI `1.0.0`, Alembic `0001_g0` → `0002_core_c1_c4`).
+
+---
+
+## Quick Start
+
+### 1. Install pinned dependencies
 
 ```powershell
 uv sync --project backend --locked
@@ -13,42 +60,72 @@ npm ci
 Set-Location ../..
 ```
 
-Start the fixture backend in one terminal:
+### 2. Start the integrated backend (synthetic fixture + QUANT ledger)
 
 ```powershell
+$env:SEED_GOLDEN_FIXTURE="1"
+$env:MODEL_PROVIDER="fake"
 uv run --project backend uvicorn research_app.api:app --host 127.0.0.1 --port 8000
 ```
 
-In another terminal, from `apps/web`, run `npm run dev`. The frontend binds localhost; open the port printed by Next.js. HTTP API `/health`, `/docs`, and `/openapi.json` are available on the backend. All fixture responses are explicitly synthetic. The fixture service is in memory and must not be used with actual investments. PostgreSQL is separately tested by G0; CORE owns durable API wiring.
+Endpoints: `http://127.0.0.1:8000/health`, `/docs`, `/openapi.json`.
 
-## Verify
-
-From repository root:
+### 3. Start the frontend
 
 ```powershell
-uv run --directory backend pytest -q
-uv run --project backend ruff check backend/src backend/tests
-uv run --project backend python -m research_app.generate_contracts
-uv run --project backend python -m research_app.generate_fixtures
 Set-Location apps/web
-npm run check:api
+npm run build
+npx next start --hostname 127.0.0.1 --port 3001
+```
+
+Open `http://127.0.0.1:3001`:
+- **Standalone Demo mode (default):** Runs offline with zero console errors using canonical G0 fixtures.
+- **Connected backend mode:** Go to **Settings → Data & Demo Mode → Auto-detect API**. The topbar badge switches to **`Fixture API · Synthetic`**.
+
+---
+
+## Verification Results (23 December 2026)
+
+| Suite | Result |
+|---|---|
+| Backend PostgreSQL `16.16` (fresh DB, migrations `0001_g0` + `0002_core_c1_c4`) | **`66 passed, 1 warning`** (0 skips) |
+| Backend offline + integration (`tests/integration`, `tests/quant`, `tests/data`) | **`57 passed, 1 warning`** (incl. mocked `NvidiaModelGateway` error/secret hygiene) |
+| Backend static checks (`ruff check` & `ruff format --check`) | **Clean** (78 files formatted) |
+| Frontend (`typecheck`, `biome lint`, `node --test scripts/*.test.mjs`, `next build`) | **Exit 0**, 0 errors, 0 warnings, **3/3** unit tests |
+| Frontend 3-round QA rotation (`handoffs/web/QA-3-ROUNDS.json`) | **15/15 PASS**, 24 viewport × route overflow checks |
+| Live Browser ↔ Backend E2E (`handoffs/integration/integrated-qa.json`) | **31/31 `/api/v1/*` HTTP 200/201/202**, 0 console/page errors |
+| Full 5 × 15 Integration Matrix ([TEST-MATRIX.md](handoffs/integration/TEST-MATRIX.md)) | **73 PASS, 0 FAIL, 2 externally pending** |
+
+### Run checks yourself
+
+```powershell
+# Backend
+uv run --project backend ruff check backend/src backend/tests backend/migrations
+uv run --project backend ruff format --check backend/src backend/tests backend/migrations
+uv run --project backend pytest -q backend/tests/integration backend/tests/quant backend/tests/data
+.\infra\postgres-local.ps1 -Action TestAll -Port 55436
+
+# Frontend
+Set-Location apps/web
 npm run typecheck
 npm run lint
-npm test
+node --test scripts/*.test.mjs
 npm run build
 ```
 
-Run the PostgreSQL integration instructions in `infra/POSTGRES.md` with an isolated disposable test database; when `TEST_DATABASE_URL` is absent the integration test is skipped explicitly. A skipped database test does not count as G0 verification. Do not reuse the owner's actual portfolio DB. See [contract baseline](docs/contract-baseline.md) for exact observed verification and ownership.
+---
 
-## Specification and interfaces
+## Safety, Privacy & External Pending Items
 
-- [Shared project context](docs/specifications/agent-handoff/PROJECT_CONTEXT.md)
-- [Approved integration procedure](docs/specifications/agent-handoff/INTEGRATION.md)
-- `backend/src/research_app/contracts.py`: canonical typed models
-- `backend/src/research_app/protocols.py`: data, finance, model, artifact and clock service interfaces
-- `backend/src/research_app/fixtures.py`: synthetic fakes only
-- `contracts/openapi.json` and `contracts/domain.schema.json`: machine-readable wire and domain schema
-- `fixtures/api-examples.json`, `dataset.json`, `events.sse`: reproducible sample payloads
-- `apps/web/src/api/generated/schema.ts`: generated API types
+- **No brokerage orders, derivatives, or paid fallbacks.** Model gateway defaults to deterministic `FakeModelGateway` and blocks unauthorized/paid providers.
+- **Keep secrets out of Git:** Local `.env` and `.local/` are Git-ignored. Never commit API keys, tokens, or real portfolio holdings.
+- **Externally pending live qualification:**
+  - Live `NVIDIA_API_KEY` inference call (rotate key before enabling `MODEL_PROVIDER=nvidia` after verifying cost/privacy terms).
+  - Live Upstox read-only smoke (`DATA-10`), requiring owner-local `UPSTOX_ANALYTICS_TOKEN` and `--owner-consent`.
+  - Next G3 backend hardening step: wiring HTTP routes directly to PostgreSQL-backed `FoundationRepository` / `DurableQueue` (already verified at the DB layer in `CORE-01..09`).
 
-All four worktrees share a frozen contract. Use lane-specific specs and prompts; submit shared contract changes to CORE. Do not put tokens or real data into source, test fixtures or remote coding model context.
+## Documentation & Handoffs
+
+- [Project Context](docs/specifications/agent-handoff/PROJECT_CONTEXT.md) · [Contract Baseline](docs/contract-baseline.md) · [Integration Guide](docs/specifications/agent-handoff/INTEGRATION.md)
+- [Integration Status](handoffs/integration/STATUS.md) · [5 × 15 Test Matrix](handoffs/integration/TEST-MATRIX.md) · [Test Results](handoffs/integration/TEST-RESULTS.md)
+- Lane Handoffs: [CORE](handoffs/core/STATUS.md) · [DATA](handoffs/data/STATUS.md) · [QUANT](handoffs/quant/STATUS.md) · [WEB](handoffs/web/STATUS.md)
