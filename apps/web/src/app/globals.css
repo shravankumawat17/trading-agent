@@ -508,7 +508,7 @@ p {
 
 .robot-stage-controls {
   position: absolute;
-  bottom: 10px;
+  top: 12px;
   left: 12px;
   right: 12px;
   display: flex;

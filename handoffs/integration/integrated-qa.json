@@ -1,0 +1,182 @@
+{
+  "api_requests": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:3001/api/v1/sessions/a60e14a8-f976-48db-b628-6b32dd1f5226/runs",
+      "status": 202
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/97e9f59b-7a6c-49b1-8d1b-83b933a9118f",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/97e9f59b-7a6c-49b1-8d1b-83b933a9118f/events?after=0",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/97e9f59b-7a6c-49b1-8d1b-83b933a9118f/stream?after=0",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/97e9f59b-7a6c-49b1-8d1b-83b933a9118f/reports/1",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/evidence/evidence-EQ-A",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/97e9f59b-7a6c-49b1-8d1b-83b933a9118f",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/97e9f59b-7a6c-49b1-8d1b-83b933a9118f/events?after=0",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/97e9f59b-7a6c-49b1-8d1b-83b933a9118f/stream?after=3",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/97e9f59b-7a6c-49b1-8d1b-83b933a9118f/reports/1",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/assets/EQ-A/series",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/assets/EQ-A/reports?runId=97e9f59b-7a6c-49b1-8d1b-83b933a9118f",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/assets/MF-A/series",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/assets/GOLD-F/series",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/summary",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/timeline",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/entries",
+      "status": 201
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/summary",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/timeline",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/summary",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/timeline",
+      "status": 200
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "checks": {
+    "r3_01_backend_health": {
+      "status": "ok",
+      "mode": "synthetic_fixture"
+    },
+    "r3_02_live_backend_mode_badge": "Settings & Methodology\nFixture API \u00b7 Synthetic",
+    "r3_04_created_run_id": "97e9f59b-7a6c-49b1-8d1b-83b933a9118f",
+    "r3_03_backend_session_persisted": true,
+    "r3_09_ui_matches_backend_report": true,
+    "r3_11_evidence_from_backend": true,
+    "r3_08_reload_restores_backend_run": true,
+    "r3_10_asset_series_from_backend": true,
+    "r4_03_mf_nav_from_backend": true,
+    "r4_04_commodity_from_backend": true,
+    "r3_14_golden_portfolio_from_backend": true,
+    "r3_13_quant_general_portfolio_live": true,
+    "r4_12_mobile_no_overflow": true,
+    "r3_07_sse_last_event_id_replay": true
+  },
+  "screenshots": [],
+  "api_request_count": 31
+}

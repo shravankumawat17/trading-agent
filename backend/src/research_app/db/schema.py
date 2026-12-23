@@ -12,10 +12,27 @@ from .schema_v1 import (
     task_dependencies,
     users,
 )
+from .schema_v2 import (
+    budget_reservations,
+    claims_table,
+    evidence_records,
+    portfolio_entries,
+    portfolios,
+    price_marks,
+    report_versions,
+    tool_calls,
+)
 
 __all__ = [
+    "budget_reservations",
+    "claims_table",
+    "evidence_records",
     "messages",
     "metadata",
+    "portfolio_entries",
+    "portfolios",
+    "price_marks",
+    "report_versions",
     "research_runs",
     "run_events",
     "run_requirements",
@@ -23,5 +40,6 @@ __all__ = [
     "sessions",
     "task_attempts",
     "task_dependencies",
+    "tool_calls",
     "users",
 ]
