@@ -22,11 +22,13 @@ from .schema_v2 import (
     report_versions,
     tool_calls,
 )
+from .schema_v3 import http_idempotency, stage_artifacts
 
 __all__ = [
     "budget_reservations",
     "claims_table",
     "evidence_records",
+    "http_idempotency",
     "messages",
     "metadata",
     "portfolio_entries",
@@ -38,6 +40,7 @@ __all__ = [
     "run_requirements",
     "run_tasks",
     "sessions",
+    "stage_artifacts",
     "task_attempts",
     "task_dependencies",
     "tool_calls",

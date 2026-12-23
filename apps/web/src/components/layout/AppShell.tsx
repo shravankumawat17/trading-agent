@@ -31,7 +31,13 @@ function routeTitle(pathname: string): string {
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [navOpen, setNavOpen] = useState(false);
-  const { mode, sessions } = useWorkspace();
+  const { mode, health, sessions } = useWorkspace();
+  const isPg = mode === "live" && health?.persistence === "postgresql";
+  const badgeLabel = isPg
+    ? "Integrated · PostgreSQL + Worker (Synthetic)"
+    : mode === "live"
+      ? "Fixture API · Synthetic"
+      : "Demo · Synthetic Data";
 
   useEffect(() => {
     const theme = window.localStorage.getItem("ira-theme");
@@ -149,11 +155,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <div className="sidebar-footer">
-          <strong>{mode === "live" ? "Fixture API Mode" : "Demo / Synthetic Data"}</strong>
+          <strong>{isPg ? "Integrated Engine Mode" : mode === "live" ? "Fixture API Mode" : "Demo / Synthetic Data"}</strong>
           <span>
-            {mode === "live"
-              ? "Connected to local loopback API. Synthetic fixtures only."
-              : "Backend disconnected. Using deterministic G0 synthetic fixtures locally. No live quotes or orders."}
+            {isPg
+              ? `PostgreSQL + separate worker active. Provider: ${health?.model_provider ?? "fake"} · Inputs synthetic.`
+              : mode === "live"
+                ? "Connected to loopback fixture API. Synthetic fixtures only."
+                : "Backend disconnected. Using deterministic G0 browser fixtures. No live quotes or orders."}
           </span>
         </div>
       </aside>
@@ -174,8 +182,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
           <div className="row">
             <Badge
-              label={mode === "live" ? "Fixture API · Synthetic" : "Demo · Synthetic Data"}
-              tone={mode === "live" ? "info" : "warning"}
+              label={badgeLabel}
+              tone={isPg ? "positive" : mode === "live" ? "info" : "warning"}
             />
           </div>
         </header>

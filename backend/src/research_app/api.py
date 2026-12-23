@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from datetime import timedelta
 from decimal import Decimal
+from typing import Any
 from uuid import uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
@@ -39,6 +40,8 @@ from .contracts import (
 )
 from .fixtures import FIXTURE_INSTRUMENTS, FixtureClock, FixtureData, FixtureModel, FixtureQuant
 from .portfolio.calculations.ledger import value_portfolio_ledger
+from .portfolio.repository import IdempotencyConflictError
+from .runtime.service import IntegratedService
 
 ERRORS = {
     400: {"model": ErrorEnvelope},
@@ -49,15 +52,28 @@ ERRORS = {
 }
 
 
-def create_app(*, seed_golden: bool | None = None) -> FastAPI:
+def create_app(*, database_url: str | None = None, seed_golden: bool | None = None) -> FastAPI:
+    effective_db_url = database_url if database_url is not None else os.getenv("DATABASE_URL")
     if seed_golden is None:
         seed_golden = os.getenv("SEED_GOLDEN_FIXTURE", "0") == "1"
+
+    pg_service: IntegratedService | None = None
+    if effective_db_url and effective_db_url.startswith("postgresql"):
+        pg_service = IntegratedService(effective_db_url)
+        pg_service.ensure_initialized(seed_golden=seed_golden)
+
     app = FastAPI(
         title="Indian Investment Research Foundation",
         version="1.0.0",
-        description="Integrated research API (fixture data + QUANT ledger + durable CORE contracts).",
+        description=(
+            "Integrated PostgreSQL + durable worker research API (synthetic provider inputs)."
+            if pg_service
+            else "G0 fixture API. All prices and reports are synthetic; no live research workflow."
+        ),
         servers=[{"url": "/"}],
     )
+
+    # In-memory fallback stores (used ONLY when DATABASE_URL is unset for G0 unit tests)
     clock = FixtureClock()
     data = FixtureData()
     quant = FixtureQuant()
@@ -111,10 +127,22 @@ def create_app(*, seed_golden: bool | None = None) -> FastAPI:
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "mode": "synthetic_fixture"}
+        return {
+            "status": "ok",
+            "mode": "integrated_postgres" if pg_service else "synthetic_fixture",
+            "persistence": "postgresql" if pg_service else "memory",
+            "model_provider": os.getenv("MODEL_PROVIDER", "fake"),
+            "data_provider": "synthetic_fixture",
+            "worker_required": bool(pg_service),
+        }
 
     @app.post("/api/v1/sessions", response_model=Session, status_code=201, responses=ERRORS)
     def create_session(request: SessionCreate, idempotency_key: str = Header(alias="Idempotency-Key", min_length=1)):
+        if pg_service:
+            try:
+                return pg_service.create_session(request.title, idempotency_key)
+            except IdempotencyConflictError as exc:
+                raise HTTPException(409, str(exc)) from exc
         body = request.model_dump_json()
         old = key_lookup("session", idempotency_key, body)
         if old:
@@ -127,12 +155,42 @@ def create_app(*, seed_golden: bool | None = None) -> FastAPI:
 
     @app.get("/api/v1/sessions", response_model=SessionPage)
     def list_sessions():
+        if pg_service:
+            return SessionPage(items=pg_service.list_sessions())
         return SessionPage(items=list(sessions.values()))
+
+    @app.get("/api/v1/sessions/{session_id}/messages")
+    def list_session_messages(session_id: str) -> dict[str, Any]:
+        if pg_service:
+            try:
+                return {"items": pg_service.list_messages(session_id)}
+            except KeyError as exc:
+                raise HTTPException(404, "Session not found") from exc
+        if session_id not in sessions:
+            raise HTTPException(404, "Session not found")
+        return {"items": []}
+
+    @app.get("/api/v1/sessions/{session_id}/runs")
+    def list_session_runs(session_id: str) -> dict[str, Any]:
+        if pg_service:
+            if pg_service.get_session(session_id) is None:
+                raise HTTPException(404, "Session not found")
+            return {"items": [r.model_dump(mode="json") for r in pg_service.list_runs_for_session(session_id)]}
+        if session_id not in sessions:
+            raise HTTPException(404, "Session not found")
+        return {"items": [r.model_dump(mode="json") for r in runs.values() if r.session_id == session_id]}
 
     @app.post("/api/v1/sessions/{session_id}/runs", response_model=Run, status_code=202, responses=ERRORS)
     def create_run(
         session_id: str, request: ResearchRequest, idempotency_key: str = Header(alias="Idempotency-Key", min_length=1)
     ):
+        if pg_service:
+            try:
+                return pg_service.enqueue_run(session_id, request, idempotency_key)
+            except KeyError as exc:
+                raise HTTPException(404, "Session not found") from exc
+            except IdempotencyConflictError as exc:
+                raise HTTPException(409, str(exc)) from exc
         if session_id not in sessions:
             raise HTTPException(404, "Session not found")
         body = request.model_dump_json()
@@ -166,10 +224,30 @@ def create_app(*, seed_golden: bool | None = None) -> FastAPI:
 
     @app.get("/api/v1/runs/{run_id}", response_model=Run, responses=ERRORS)
     def read_run(run_id: str):
+        if pg_service:
+            found = pg_service.get_run(run_id)
+            if found is None:
+                raise HTTPException(404, "Run not found")
+            return found
         return find_run(run_id)
+
+    @app.get("/api/v1/runs/{run_id}/tasks", responses=ERRORS)
+    def read_tasks(run_id: str) -> dict[str, Any]:
+        if pg_service:
+            try:
+                return {"items": pg_service.list_tasks(run_id)}
+            except KeyError as exc:
+                raise HTTPException(404, "Run not found") from exc
+        find_run(run_id)
+        return {"items": []}
 
     @app.get("/api/v1/runs/{run_id}/events", response_model=EventPage, responses=ERRORS)
     def read_events(run_id: str, after: int = Query(default=0, ge=0)):
+        if pg_service:
+            try:
+                return EventPage(items=pg_service.list_events(run_id, after=after))
+            except KeyError as exc:
+                raise HTTPException(404, "Run not found") from exc
         find_run(run_id)
         return EventPage(items=[e for e in events[run_id] if e.seq > after])
 
@@ -179,12 +257,21 @@ def create_app(*, seed_golden: bool | None = None) -> FastAPI:
         after: int = Query(default=0, ge=0),
         last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
     ):
-        find_run(run_id)
         if last_event_id is not None:
             try:
                 after = max(after, int(last_event_id))
             except ValueError:
                 raise HTTPException(400, "Invalid event cursor")
+        if pg_service:
+            try:
+                evs = pg_service.list_events(run_id, after=after)
+            except KeyError as exc:
+                raise HTTPException(404, "Run not found") from exc
+            return StreamingResponse(
+                (f"id: {e.seq}\nevent: {e.event_type}\ndata: {e.model_dump_json()}\n\n" for e in evs),
+                media_type="text/event-stream",
+            )
+        find_run(run_id)
         return StreamingResponse(
             (
                 f"id: {event.seq}\nevent: {event.event_type}\ndata: {event.model_dump_json()}\n\n"
@@ -200,23 +287,56 @@ def create_app(*, seed_golden: bool | None = None) -> FastAPI:
 
     @app.post("/api/v1/runs/{run_id}/pause", response_model=Run, responses=ERRORS)
     def pause(run_id: str, command: RunCommand):
+        if pg_service:
+            try:
+                return pg_service.pause_run(run_id, command.expected_version)
+            except KeyError as exc:
+                raise HTTPException(404, "Run not found") from exc
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
         return unavailable_command(run_id, command)
 
     @app.post("/api/v1/runs/{run_id}/resume", response_model=Run, responses=ERRORS)
     def resume(run_id: str, command: RunCommand):
+        if pg_service:
+            try:
+                return pg_service.resume_run(run_id, command.expected_version)
+            except KeyError as exc:
+                raise HTTPException(404, "Run not found") from exc
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
         return unavailable_command(run_id, command)
 
     @app.post("/api/v1/runs/{run_id}/cancel", response_model=Run, responses=ERRORS)
     def cancel(run_id: str, command: RunCommand):
+        if pg_service:
+            try:
+                return pg_service.cancel_run(run_id, command.expected_version)
+            except KeyError as exc:
+                raise HTTPException(404, "Run not found") from exc
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
         return unavailable_command(run_id, command)
 
     @app.get("/api/v1/runs/{run_id}/candidates", response_model=CandidatePage, responses=ERRORS)
     def read_candidates(run_id: str):
+        if pg_service:
+            rep = pg_service.get_report(run_id, version=1)
+            if rep is None:
+                if pg_service.get_run(run_id) is None:
+                    raise HTTPException(404, "Run not found")
+                return CandidatePage(items=[])
+            return CandidatePage(items=rep.candidates)
         find_run(run_id)
         return CandidatePage(items=reports[run_id].candidates)
 
     @app.get("/api/v1/runs/{run_id}/reports/{version}", response_model=ResearchReport, responses=ERRORS)
     def read_report(run_id: str, version: int):
+        if pg_service:
+            rep = pg_service.get_report(run_id, version=version)
+            if rep is None:
+                raise HTTPException(404, "Report version not found")
+            return rep
         find_run(run_id)
         if version != 1:
             raise HTTPException(404, "Report version not found")
@@ -224,12 +344,48 @@ def create_app(*, seed_golden: bool | None = None) -> FastAPI:
 
     @app.post("/api/v1/sessions/{session_id}/messages", response_model=MessageResult, status_code=201, responses=ERRORS)
     def messages(session_id: str, request: MessageCreate):
+        if pg_service:
+            try:
+                mid = pg_service.enqueue_followup_message(session_id, request.text, request.parent_run_id)
+                return MessageResult(id=mid, text=request.text)
+            except KeyError as exc:
+                raise HTTPException(404, "Session not found") from exc
         if session_id not in sessions:
             raise HTTPException(404, "Session not found")
         return MessageResult(id=str(uuid4()), text=request.text)
 
+    @app.get("/api/v1/instruments")
+    def list_instruments() -> dict[str, Any]:
+        if pg_service:
+            return {"items": pg_service.list_instruments()}
+        now = clock.now()
+        items = []
+        for ident, price, active, asset_type in FIXTURE_INSTRUMENTS:
+            data_status = DataStatus.STALE if ident == "EQ-E" else DataStatus.OK
+            items.append(
+                {
+                    "instrument_id": ident,
+                    "name": f"Synthetic {ident}",
+                    "asset_type": asset_type.value,
+                    "latest_price_inr": str(price),
+                    "active": active,
+                    "status": data_status.value,
+                    "currency": "INR",
+                    "as_of": now.isoformat(),
+                    "synthetic": True,
+                }
+            )
+        return {"items": items}
+
     @app.get("/api/v1/assets/{asset_id}/reports", response_model=ResearchReport, responses=ERRORS)
     def asset_report(asset_id: str, run_id: str = Query(alias="runId")):
+        if pg_service:
+            rep = pg_service.get_report(run_id, version=1)
+            if rep is None:
+                raise HTTPException(404, "Run report not found")
+            if not any(c.instrument_id == asset_id for c in rep.candidates):
+                raise HTTPException(404, "Asset not part of report")
+            return rep
         find_run(run_id)
         if not any(c.instrument_id == asset_id for c in reports[run_id].candidates):
             raise HTTPException(404, "Asset not part of report")
@@ -237,6 +393,11 @@ def create_app(*, seed_golden: bool | None = None) -> FastAPI:
 
     @app.get("/api/v1/assets/{asset_id}/series", response_model=AssetSeries, responses=ERRORS)
     def asset_series(asset_id: str):
+        if pg_service:
+            ser = pg_service.get_asset_series(asset_id)
+            if ser is None:
+                raise HTTPException(404, "Unknown synthetic instrument")
+            return ser
         prices = {ident: price for ident, price, _, _ in FIXTURE_INSTRUMENTS}
         if asset_id not in prices:
             raise HTTPException(404, "Unknown synthetic instrument")
@@ -271,14 +432,27 @@ def create_app(*, seed_golden: bool | None = None) -> FastAPI:
 
     @app.get("/api/v1/evidence/{evidence_id}", response_model=EvidenceRef, responses=ERRORS)
     def evidence(evidence_id: str):
+        if pg_service:
+            found = pg_service.get_evidence(evidence_id)
+            if found is None:
+                raise HTTPException(404, "Evidence not found")
+            return found
         for run in runs.values():
             for observation in data.snapshot(run.request).observations:
                 if observation.evidence.evidence_id == evidence_id:
                     return observation.evidence
         raise HTTPException(404, "Fixture evidence not found")
 
+    @app.get("/api/v1/portfolios")
+    def list_portfolios() -> dict[str, Any]:
+        if pg_service:
+            return {"items": [p.model_dump(mode="json") for p in pg_service.list_portfolios()]}
+        return {"items": [p.model_dump(mode="json") for p in portfolios.values()]}
+
     @app.post("/api/v1/portfolios", response_model=Portfolio, status_code=201, responses=ERRORS)
     def create_portfolio(request: PortfolioCreate):
+        if pg_service:
+            return pg_service.create_portfolio(request.title)
         pid = str(uuid4())
         p = Portfolio(id=pid, title=request.title)
         portfolios[pid] = p
@@ -291,6 +465,13 @@ def create_app(*, seed_golden: bool | None = None) -> FastAPI:
     def add_entry(
         portfolio_id: str, request: PortfolioEntry, idempotency_key: str = Header(alias="Idempotency-Key", min_length=1)
     ):
+        if pg_service:
+            try:
+                return pg_service.add_entry(portfolio_id, request, idempotency_key)
+            except KeyError as exc:
+                raise HTTPException(404, "Portfolio not found") from exc
+            except IdempotencyConflictError as exc:
+                raise HTTPException(409, str(exc)) from exc
         if portfolio_id not in portfolios:
             raise HTTPException(404, "Portfolio not found")
         body = request.model_dump_json()
@@ -305,10 +486,14 @@ def create_app(*, seed_golden: bool | None = None) -> FastAPI:
 
     @app.get("/api/v1/portfolios/{portfolio_id}/summary", response_model=PortfolioValuation, responses=ERRORS)
     def portfolio_summary(portfolio_id: str):
+        if pg_service:
+            try:
+                return pg_service.portfolio_summary(portfolio_id)
+            except KeyError as exc:
+                raise HTTPException(404, "Portfolio not found") from exc
         if portfolio_id not in entries:
             raise HTTPException(404, "Portfolio not found")
         ledger = [item.entry for item in entries[portfolio_id]]
-        # Fixed, documented G0 golden case; general accounting belongs to QUANT.
         if (
             len(ledger) == 1
             and ledger[0].kind == "buy"
@@ -331,21 +516,26 @@ def create_app(*, seed_golden: bool | None = None) -> FastAPI:
                     instrument_id=ident,
                     price_inr=Decimal(price),
                     observed_at=clock.now(),
-                    status=DataStatus.OK if status == DataStatus.OK else DataStatus.STALE,
+                    status=DataStatus.STALE if ident == "EQ-E" else DataStatus.OK,
                     evidence_id=f"evidence-{ident}",
                 )
-                for ident, price, _, status in FIXTURE_INSTRUMENTS
+                for ident, price, _, _ in FIXTURE_INSTRUMENTS
             ]
             return value_portfolio_ledger(ledger, marks, clock.now())
         raise HTTPException(503, "General portfolio calculation reserved for QUANT")
 
     @app.get("/api/v1/portfolios/{portfolio_id}/timeline", response_model=list[EntryResult], responses=ERRORS)
     def timeline(portfolio_id: str):
+        if pg_service:
+            try:
+                return pg_service.portfolio_timeline(portfolio_id)
+            except KeyError as exc:
+                raise HTTPException(404, "Portfolio not found") from exc
         if portfolio_id not in entries:
             raise HTTPException(404, "Portfolio not found")
         return entries[portfolio_id]
 
-    if seed_golden:
+    if seed_golden and pg_service is None:
         sid = "00000000-0000-0000-0000-000000000001"
         rid = "00000000-0000-0000-0000-000000000002"
         pid = "00000000-0000-0000-0000-000000000003"

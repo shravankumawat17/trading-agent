@@ -1,0 +1,323 @@
+{
+  "console_errors": [],
+  "page_errors": [],
+  "api_calls": [
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/health",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/health",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:3001/api/v1/sessions/1b8b8308-6031-412c-850e-9c88bce67d42/runs",
+      "status": 202
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/health",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1/stream?after=0",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1/events?after=0",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1/tasks",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1/events?after=0",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1/reports/1",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1/tasks",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/evidence/evidence-EQ-A",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/health",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions/1b8b8308-6031-412c-850e-9c88bce67d42/runs",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions/1b8b8308-6031-412c-850e-9c88bce67d42/messages",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:3001/api/v1/sessions/1b8b8308-6031-412c-850e-9c88bce67d42/messages",
+      "status": 201
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions/1b8b8308-6031-412c-850e-9c88bce67d42/messages",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions/1b8b8308-6031-412c-850e-9c88bce67d42/runs",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions/1b8b8308-6031-412c-850e-9c88bce67d42/runs",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions/1b8b8308-6031-412c-850e-9c88bce67d42/messages",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/health",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/summary",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/timeline",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/entries",
+      "status": 201
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/timeline",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/summary",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/health",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1/stream?after=3",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1/events?after=0",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1/reports/1",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/runs/9394415c-dda7-459f-abae-ccb8d0f397c1/tasks",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/health",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions/1b8b8308-6031-412c-850e-9c88bce67d42/runs",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions/1b8b8308-6031-412c-850e-9c88bce67d42/messages",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/health",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/sessions",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/summary",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "url": "http://127.0.0.1:3001/api/v1/portfolios/00000000-0000-0000-0000-000000000003/timeline",
+      "status": 200
+    }
+  ],
+  "checks": {
+    "clean_start_health": {
+      "status": "ok",
+      "mode": "integrated_postgres",
+      "persistence": "postgresql",
+      "model_provider": "fake",
+      "data_provider": "synthetic_fixture",
+      "worker_required": true
+    },
+    "integrated_badge": "Settings & Methodology\nIntegrated \u00b7 PostgreSQL + Worker (Synthetic)",
+    "async_202_queued_then_worker_completed": true,
+    "evidence_from_postgres": true,
+    "followup_worker_reply": true,
+    "portfolio_quant_pg_live": true,
+    "full_restart_persistence_verified": true,
+    "fresh_empty_db_isolated": true,
+    "migration_0003_reversible": true
+  },
+  "correlation": {
+    "initial_run_post": {
+      "status": 202,
+      "body": {
+        "id": "9394415c-dda7-459f-abae-ccb8d0f397c1",
+        "session_id": "1b8b8308-6031-412c-850e-9c88bce67d42",
+        "request": {
+          "capital_inr": "5000.00",
+          "asset_types": [
+            "equity"
+          ],
+          "horizon": {
+            "unit": "calendar_day",
+            "value": 30
+          },
+          "as_of": "2026-12-21T10:00:00Z",
+          "objective": "risk_adjusted_opportunity",
+          "risk": "moderate",
+          "max_loss_inr": null,
+          "instrument_ids": [],
+          "sectors": [],
+          "excluded_instruments": [],
+          "allow_cash": true,
+          "maximum_positions": 3,
+          "instructions": "",
+          "budget": {
+            "paid_inr": "0.00",
+            "max_model_calls": 40,
+            "max_model_tokens": 48000,
+            "max_provider_calls": 250,
+            "wall_limit_seconds": 3600
+          },
+          "parent_run_id": null
+        },
+        "status": "QUEUED",
+        "stage": "ADMIT",
+        "version": 1,
+        "synthetic": true
+      }
+    },
+    "session_id": "1b8b8308-6031-412c-850e-9c88bce67d42",
+    "run_id": "9394415c-dda7-459f-abae-ccb8d0f397c1"
+  },
+  "api_call_count": 51
+}

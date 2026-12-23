@@ -45,6 +45,9 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
   const [filterStatus, setFilterStatus] = useState<FilterStatus>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [previewScenario, setPreviewScenario] = useState("complete");
+  const [liveTasks, setLiveTasks] = useState<
+    Array<{ id: string; task_type: string; status: string; attempt_count: number; attempt_limit: number }>
+  >([]);
   const lastSeqRef = useRef(0);
 
   const loadSnapshot = useCallback(async () => {
@@ -85,10 +88,19 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
         setHasGap(merged.hasGap);
         lastSeqRef.current = merged.lastSeq;
       }
-      const repRes = await client.GET("/api/v1/runs/{run_id}/reports/{version}", {
-        params: { path: { run_id: runId, version: runRes.data.version } },
-      });
-      if (repRes.data) setReport(repRes.data);
+      if (runRes.data.status === "COMPLETE" || runRes.data.status === "PARTIAL") {
+        const repRes = await client.GET("/api/v1/runs/{run_id}/reports/{version}", {
+          params: { path: { run_id: runId, version: 1 } },
+        });
+        if (repRes.data) setReport(repRes.data);
+      }
+      const tRes = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/tasks`, { cache: "no-store" });
+      if (tRes.ok) {
+        const tJson = (await tRes.json()) as {
+          items?: Array<{ id: string; task_type: string; status: string; attempt_count: number; attempt_limit: number }>;
+        };
+        setLiveTasks(tJson.items ?? []);
+      }
     } catch (err) {
       const parsed = parseApiError(err, 0);
       setError(`${parsed.code}: ${parsed.message}`);
@@ -98,6 +110,16 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
   useEffect(() => {
     loadSnapshot();
   }, [loadSnapshot]);
+
+  // Poll in live mode while run is queued/running so durable worker progress updates live.
+  useEffect(() => {
+    if (mode !== "live" || !run) return;
+    if (run.status !== "QUEUED" && run.status !== "RUNNING") return;
+    const timer = window.setInterval(() => {
+      loadSnapshot();
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [mode, run, loadSnapshot]);
 
   useEffect(() => {
     if (mode !== "live") return;
@@ -192,7 +214,8 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
     const list = report?.candidates ?? [];
     const q = searchQuery.trim().toLowerCase();
     return list.filter((c) => {
-      if (filterStatus !== "all" && c.status !== filterStatus) return false;
+      if (filterStatus === "eligible" && !c.eligible) return false;
+      if (filterStatus !== "all" && filterStatus !== "eligible" && c.status !== filterStatus) return false;
       if (q && !c.instrument_id.toLowerCase().includes(q) && !c.reason_code.toLowerCase().includes(q)) return false;
       return true;
     });
@@ -226,7 +249,7 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
     const all = report?.candidates ?? [];
     return {
       all: all.length,
-      eligible: all.filter((c) => c.status === "eligible").length,
+      eligible: all.filter((c) => c.eligible).length,
       excluded: all.filter((c) => c.status === "excluded").length,
       data_limited: all.filter((c) => c.status === "data_limited").length,
     };
@@ -531,40 +554,89 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
 
         <section className="card stack" aria-labelledby="subagents-heading">
           <div className="row-between">
-            <h2 id="subagents-heading">Delegated Subagents</h2>
-            <Badge label="Sample Preview · C2 pending" tone="warning" />
+            <h2 id="subagents-heading">{mode === "live" ? "Durable Worker Tasks" : "Delegated Subagents"}</h2>
+            <Badge
+              label={mode === "live" ? `PostgreSQL (${liveTasks.length})` : "Sample Preview · C2 pending"}
+              tone={mode === "live" ? "positive" : "warning"}
+            />
           </div>
-          <p className="small muted">
-            Baseline G0 contracts do not yet expose live subagent tasks (<span className="mono">CR-WEB-02</span>). Below
-            is an explicitly synthetic layout preview.
-          </p>
-          <div className="stack" style={{ gap: 8 }}>
-            {DEMO_SUBAGENT_SAMPLES.map((sa) => (
-              <div
-                key={sa.id}
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: "var(--radius-sm)",
-                  border: "1px solid var(--border)",
-                  background: "var(--bg-subtle)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 4,
-                }}
-              >
-                <div className="row-between">
-                  <strong style={{ fontSize: 13 }}>{sa.role}</strong>
-                  <Badge
-                    label={sa.status}
-                    tone={sa.status === "completed" ? "positive" : sa.status === "blocked" ? "warning" : "info"}
-                  />
-                </div>
-                <span className="small muted">
-                  Scope: {sa.scope} · {sa.obligations} · Attempt {sa.attempts}
-                </span>
+          {mode === "live" ? (
+            liveTasks.length === 0 ? (
+              <p className="small muted">No durable task rows recorded for this run yet.</p>
+            ) : (
+              <div className="stack" style={{ gap: 8 }}>
+                {liveTasks.map((t) => (
+                  <div
+                    key={t.id}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "var(--radius-sm)",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg-subtle)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                    }}
+                  >
+                    <div className="row-between">
+                      <strong className="mono" style={{ fontSize: 13 }}>
+                        {t.task_type}
+                      </strong>
+                      <Badge
+                        label={t.status}
+                        tone={
+                          t.status === "SUCCEEDED"
+                            ? "positive"
+                            : t.status === "FAILED" || t.status === "CANCELLED"
+                              ? "negative"
+                              : t.status === "RUNNING"
+                                ? "info"
+                                : "neutral"
+                        }
+                      />
+                    </div>
+                    <span className="small muted">
+                      Attempt {t.attempt_count}/{t.attempt_limit} · ID: <span className="mono">{t.id.slice(0, 8)}</span>
+                    </span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
+            )
+          ) : (
+            <>
+              <p className="small muted">
+                Demo browser mode shows an explicitly synthetic preview. Switch to Integrated API mode to inspect real
+                PostgreSQL worker tasks.
+              </p>
+              <div className="stack" style={{ gap: 8 }}>
+                {DEMO_SUBAGENT_SAMPLES.map((sa) => (
+                  <div
+                    key={sa.id}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "var(--radius-sm)",
+                      border: "1px solid var(--border)",
+                      background: "var(--bg-subtle)",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 4,
+                    }}
+                  >
+                    <div className="row-between">
+                      <strong style={{ fontSize: 13 }}>{sa.role}</strong>
+                      <Badge
+                        label={sa.status}
+                        tone={sa.status === "completed" ? "positive" : sa.status === "blocked" ? "warning" : "info"}
+                      />
+                    </div>
+                    <span className="small muted">
+                      Scope: {sa.scope} · {sa.obligations} · Attempt {sa.attempts}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </section>
       </div>
 
