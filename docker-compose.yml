@@ -1,0 +1,53 @@
+# Private self-hosted stack for RupeeLens (binds loopback 127.0.0.1 by default).
+# Usage:
+#   cp .env.example .env
+#   docker compose up --build
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rupeelens}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-rupeelens}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rupeelens} -d ${POSTGRES_DB:-rupeelens}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      SEED_GOLDEN_FIXTURE: ${SEED_GOLDEN_FIXTURE:-1}
+      MODEL_PROVIDER: ${MODEL_PROVIDER:-fake}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rupeelens}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-rupeelens}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      NVIDIA_MODEL: ${NVIDIA_MODEL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        BACKEND_URL: http://backend:8000
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3001:3000"
+
+volumes:
+  pgdata:

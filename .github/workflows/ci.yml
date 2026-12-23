@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main, lane/integration]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: research_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.13.16"
+          enable-cache: true
+      - name: Install backend dependencies
+        run: uv sync --project backend --locked
+      - name: Ruff lint & format check
+        run: |
+          uv run --project backend ruff check backend/src backend/tests backend/migrations
+          uv run --project backend ruff format --check backend/src backend/tests backend/migrations
+      - name: Run migrations & full backend test suite
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://postgres:ci_test_password@127.0.0.1:5432/research_ci
+        run: |
+          uv run --directory backend alembic upgrade head
+          uv run --project backend pytest -q backend/tests
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Biome lint
+        run: npm run lint
+      - name: Unit tests
+        run: node --test scripts/*.test.mjs
+      - name: Production build
+        run: npm run build

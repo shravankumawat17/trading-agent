@@ -128,4 +128,5 @@ npm run build
 
 - [Project Context](docs/specifications/agent-handoff/PROJECT_CONTEXT.md) · [Contract Baseline](docs/contract-baseline.md) · [Integration Guide](docs/specifications/agent-handoff/INTEGRATION.md)
 - [Integration Status](handoffs/integration/STATUS.md) · [5 × 15 Test Matrix](handoffs/integration/TEST-MATRIX.md) · [Test Results](handoffs/integration/TEST-RESULTS.md)
+- [Self-Hosted Deployment Guide](infra/DEPLOY.md) · Docker Compose (`docker-compose.yml`) · CI (`.github/workflows/ci.yml`)
 - Lane Handoffs: [CORE](handoffs/core/STATUS.md) · [DATA](handoffs/data/STATUS.md) · [QUANT](handoffs/quant/STATUS.md) · [WEB](handoffs/web/STATUS.md)

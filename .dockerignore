@@ -1,0 +1,22 @@
+.git
+.github
+.local
+.env
+.env.*
+!.env.example
+node_modules
+apps/web/node_modules
+apps/web/.next
+backend/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+*.pyc
+*.tsbuildinfo
+*.log
+artifacts
+coverage
+frontend references
+ui designs
+docs
+handoffs
