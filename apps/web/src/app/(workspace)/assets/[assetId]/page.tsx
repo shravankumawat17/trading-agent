@@ -23,7 +23,7 @@ import {
 import { useWorkspace } from "@/lib/workspace-context";
 import { type PaginatedInstrumentItem, usePaginatedInstruments } from "@/lib/use-instruments";
 
-type TabId = "overview" | "metrics" | "peers" | "evidence";
+type TabId = "overview" | "metrics" | "peers";
 
 export default function AssetWorkspacePage() {
   const params = useParams<{ assetId: string }>();
@@ -148,28 +148,115 @@ export default function AssetWorkspacePage() {
   const latestNav = series?.nav?.length ? series.nav[series.nav.length - 1] : null;
   const displayPrice = meta?.latest_price_inr || latestCandle?.close || latestNav?.nav || "";
 
+  const computedStats = useMemo(() => {
+    const candles = series?.candles ?? [];
+    if (candles.length > 0) {
+      const closes = candles.map((c) => Number(c.close)).filter((n) => Number.isFinite(n) && n > 0);
+      const highs = candles.map((c) => Number(c.high)).filter((n) => Number.isFinite(n));
+      const lows = candles.map((c) => Number(c.low)).filter((n) => Number.isFinite(n));
+      const vols = candles.map((c) => Number(c.volume ?? 0)).filter((n) => Number.isFinite(n) && n >= 0);
+
+      const latestClose = closes[closes.length - 1] ?? 0;
+      const firstClose = closes[0] ?? latestClose;
+      const monthIdx = Math.max(0, closes.length - 22);
+      const monthClose = closes[monthIdx] ?? firstClose;
+
+      const periodReturn = firstClose > 0 ? ((latestClose - firstClose) / firstClose) * 100 : null;
+      const monthReturn = monthClose > 0 ? ((latestClose - monthClose) / monthClose) * 100 : null;
+      const periodHigh = highs.length ? Math.max(...highs) : null;
+      const periodLow = lows.length ? Math.min(...lows) : null;
+
+      let annualizedVol: number | null = null;
+      if (closes.length >= 10) {
+        const rets: number[] = [];
+        for (let i = 1; i < closes.length; i++) {
+          if (closes[i - 1] > 0) rets.push((closes[i] - closes[i - 1]) / closes[i - 1]);
+        }
+        if (rets.length > 2) {
+          const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
+          const variance = rets.reduce((a, b) => a + (b - mean) ** 2, 0) / (rets.length - 1);
+          annualizedVol = Math.sqrt(variance) * Math.sqrt(252) * 100;
+        }
+      }
+
+      const recentVols = vols.slice(-20);
+      const avgVol20 = recentVols.length ? recentVols.reduce((a, b) => a + b, 0) / recentVols.length : null;
+      const latestVol = vols.length ? vols[vols.length - 1] : null;
+      const sma50Slice = closes.slice(-50);
+      const sma50 = sma50Slice.length >= 10 ? sma50Slice.reduce((a, b) => a + b, 0) / sma50Slice.length : null;
+
+      return {
+        periodHigh,
+        periodLow,
+        periodReturn,
+        monthReturn,
+        annualizedVol,
+        avgVol20,
+        latestVol,
+        sma50,
+        latestClose,
+        pointsCount: candles.length,
+      };
+    }
+
+    const navs = series?.nav ?? [];
+    if (navs.length > 0) {
+      const vals = navs.map((n) => Number(n.nav)).filter((n) => Number.isFinite(n) && n > 0);
+      const latest = vals[vals.length - 1] ?? 0;
+      const first = vals[0] ?? latest;
+      return {
+        periodHigh: vals.length ? Math.max(...vals) : null,
+        periodLow: vals.length ? Math.min(...vals) : null,
+        periodReturn: first > 0 ? ((latest - first) / first) * 100 : null,
+        monthReturn: null,
+        annualizedVol: null,
+        avgVol20: null,
+        latestVol: null,
+        sma50: null,
+        latestClose: latest,
+        pointsCount: navs.length,
+      };
+    }
+
+    return null;
+  }, [series]);
+
+  const fmtPct = (v: number | null | undefined) => {
+    if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+    return `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+  };
+
+  const fmtVol = (v: number | null | undefined) => {
+    if (v === null || v === undefined || !Number.isFinite(v) || v <= 0) return "—";
+    if (v >= 1e7) return `${(v / 1e7).toFixed(2)} Cr`;
+    if (v >= 1e5) return `${(v / 1e5).toFixed(2)} L`;
+    if (v >= 1e3) return `${(v / 1e3).toFixed(1)} K`;
+    return String(Math.round(v));
+  };
+
   return (
     <div className="stack-lg">
       <div className="page-header">
         <div className="page-header-copy">
-          <h1>{meta?.name ?? assetId}</h1>
+          <div className="row" style={{ gap: 10, alignItems: "baseline", flexWrap: "wrap" }}>
+            <h1>{meta?.name ?? assetId}</h1>
+            {meta?.symbol && (
+              <span className="mono small muted" style={{ fontWeight: 600 }}>
+                {meta.symbol}
+              </span>
+            )}
+          </div>
           <p className="small muted">
-            {meta
-              ? ASSET_TYPE_LABELS[meta.asset_type]
-              : mode === "checking"
-                ? "Checking connection…"
-                : mode === "live"
-                  ? "Indian market instrument"
-                  : "Synthetic instrument"}
-            {meta?.symbol ? ` · ${meta.symbol}` : ""}
+            {meta ? ASSET_TYPE_LABELS[meta.asset_type] : "NSE Equity"}
+            {meta?.sector ? ` · ${meta.sector}` : ""}
             {" · "}
             {mode === "checking" || seriesLoading
-              ? "Loading historical series…"
+              ? "Loading chart data…"
               : series
-                ? `As of ${formatTimestamp(series.as_of)}`
+                ? `Updated ${formatTimestamp(series.as_of)}`
                 : error
-                  ? "Series unavailable"
-                  : "No series returned"}
+                  ? "Chart unavailable"
+                  : "No chart data"}
           </p>
         </div>
         <div className="page-actions">
@@ -177,14 +264,12 @@ export default function AssetWorkspacePage() {
             <span className="tabular display-font" style={{ fontSize: 26, fontWeight: 600, letterSpacing: "-0.025em", marginRight: 4 }}>
               {formatInr(displayPrice)}
             </span>
-          ) : (
+          ) : mode === "checking" || seriesLoading ? (
             <span className="small muted" style={{ marginRight: 4 }}>
-              {mode === "checking" || seriesLoading ? "Loading quote…" : "Quote unavailable"}
+              Loading quote…
             </span>
-          )}
-          {mode === "checking" || (seriesLoading && !meta) ? (
-            <Badge label="Loading quote…" tone="neutral" />
-          ) : meta && meta.change_label !== "—" ? (
+          ) : null}
+          {meta && meta.change_label && meta.change_label !== "—" ? (
             <Badge
               label={
                 meta.change_dir === "up"
@@ -195,9 +280,7 @@ export default function AssetWorkspacePage() {
               }
               tone={meta.status === "stale" ? "warning" : meta.change_dir === "up" ? "positive" : meta.change_dir === "down" ? "negative" : "neutral"}
             />
-          ) : (
-            <Badge label="Day change unavailable" tone="neutral" />
-          )}
+          ) : null}
           <button
             type="button"
             className={`side-ai-toggle-pill ${sideAiOpen ? "is-active" : ""}`}
@@ -273,13 +356,12 @@ export default function AssetWorkspacePage() {
             </div>
           )}
 
-          <div className="tabs-bar" role="tablist" aria-label="Instrument research sections">
+          <div className="tabs-bar" role="tablist" aria-label="Stock analysis sections">
             {(
               [
-                ["overview", "Price / NAV Chart"],
-                ["metrics", "Metrics & Thesis"],
-                ["peers", `Same-Category Examples (${peers.length})`],
-                ["evidence", "Evidence & Rights"],
+                ["overview", "Price Chart"],
+                ["metrics", "Key Metrics"],
+                ["peers", `Similar Stocks (${peers.length})`],
               ] as Array<[TabId, string]>
             ).map(([id, label]) => (
               <button
@@ -299,12 +381,12 @@ export default function AssetWorkspacePage() {
             <section className="card stack">
               {seriesLoading ? (
                 <div className="banner banner-info" role="status">
-                  <strong>Loading price &amp; historical series…</strong>
+                  <strong>Loading price &amp; historical chart…</strong>
                   <span>Fetching latest observations for {meta?.name ?? assetId}.</span>
                 </div>
               ) : error ? (
                 <div className="banner banner-negative" role="alert">
-                  <strong>Unable to load series</strong>
+                  <strong>Unable to load chart</strong>
                   <span>{error}</span>
                   <div style={{ marginTop: 8 }}>
                     <Link href="/workspace" className="btn btn-sm">
@@ -317,11 +399,13 @@ export default function AssetWorkspacePage() {
                   <div className="row-between">
                     <span className="small muted">
                       {series.synthetic
-                        ? "Synthetic fixture series (not live market data)"
-                        : "Authoritative daily OHLC history via Upstox (read-only)"}
+                        ? "Demo fixture series (not live market data)"
+                        : series.series_type === "nav"
+                          ? "Published daily NAV history"
+                          : "NSE Daily OHLCV history (1 Year)"}
                     </span>
                     <Badge
-                      label={series.synthetic ? "Synthetic" : "Upstox OHLC"}
+                      label={series.synthetic ? "Demo Data" : series.series_type === "nav" ? "NAV History" : "Live NSE"}
                       tone={series.synthetic ? "warning" : "positive"}
                     />
                   </div>
@@ -329,46 +413,107 @@ export default function AssetWorkspacePage() {
                 </>
               ) : (
                 <div className="banner banner-info">
-                  <strong>No series returned for {assetId}</strong>
-                  <span>
-                    {mode === "live"
-                      ? "Historical observations are unavailable for this instrument under the active provider."
-                      : "Try selecting one of the canonical synthetic instruments on the right."}
-                  </span>
+                  <strong>No chart data for {meta?.name ?? assetId}</strong>
+                  <span>Select another stock from the watchlist on the right.</span>
                 </div>
               )}
             </section>
           )}
 
-          {activeTab === "metrics" && meta && (
+          {activeTab === "metrics" && (
             <div className="stack-lg">
-              {meta.metrics.length === 0 ? (
-                <section className="card stack">
-                  <h2>Instrument Metrics &amp; Thesis</h2>
-                  <p className="small muted">
-                    Fundamental ratios, sector classification, and thesis commentary are not bundled in the live Upstox
-                    quote/history path. Open a published research run report to inspect verified candidate findings.
-                  </p>
-                </section>
-              ) : (
-                <>
-                  <section className="card stack">
-                    <h2>Instrument Metrics</h2>
-                    <div className="grid-3">
-                      {meta.metrics.map((m) => (
-                        <div key={m.label} className="kpi">
-                          <span className="kpi-label">{m.label}</span>
-                          <span className="kpi-value" style={{ fontSize: 16 }}>
-                            {m.value}
-                          </span>
-                          {m.hint && <span className="small muted">{m.hint}</span>}
-                        </div>
-                      ))}
-                    </div>
-                  </section>
+              <section className="card stack">
+                <div className="row-between">
+                  <h2>Key Price &amp; Range Metrics</h2>
+                  {computedStats && (
+                    <span className="small muted">{computedStats.pointsCount} trading sessions</span>
+                  )}
+                </div>
 
-                  <section className="card stack">
-                    <h2>Research Thesis &amp; Invalidation</h2>
+                {meta?.metrics && meta.metrics.length > 0 ? (
+                  <div className="grid-3">
+                    {meta.metrics.map((m) => (
+                      <div key={m.label} className="kpi">
+                        <span className="kpi-label">{m.label}</span>
+                        <span className="kpi-value" style={{ fontSize: 16 }}>
+                          {m.value}
+                        </span>
+                        {m.hint && <span className="small muted">{m.hint}</span>}
+                      </div>
+                    ))}
+                  </div>
+                ) : computedStats ? (
+                  <div className="grid-3">
+                    <div className="kpi">
+                      <span className="kpi-label">Last Price</span>
+                      <span className="kpi-value tabular" style={{ fontSize: 16 }}>
+                        {displayPrice ? formatInr(displayPrice) : "—"}
+                      </span>
+                      <span className="small muted">{meta?.change_label && meta.change_label !== "—" ? `Day: ${meta.change_label}` : "Latest close"}</span>
+                    </div>
+                    <div className="kpi">
+                      <span className="kpi-label">1Y High / Low</span>
+                      <span className="kpi-value tabular" style={{ fontSize: 15 }}>
+                        {computedStats.periodHigh ? formatInr(computedStats.periodHigh.toFixed(2)) : "—"}
+                      </span>
+                      <span className="small muted">
+                        Low: {computedStats.periodLow ? formatInr(computedStats.periodLow.toFixed(2)) : "—"}
+                      </span>
+                    </div>
+                    <div className="kpi">
+                      <span className="kpi-label">1M / 1Y Return</span>
+                      <span className="kpi-value tabular" style={{ fontSize: 16 }}>
+                        {fmtPct(computedStats.periodReturn)}
+                      </span>
+                      <span className="small muted">1M: {fmtPct(computedStats.monthReturn)}</span>
+                    </div>
+                    <div className="kpi">
+                      <span className="kpi-label">Annualized Volatility</span>
+                      <span className="kpi-value tabular" style={{ fontSize: 16 }}>
+                        {computedStats.annualizedVol != null ? `${computedStats.annualizedVol.toFixed(1)}%` : "—"}
+                      </span>
+                      <span className="small muted">Based on daily closes</span>
+                    </div>
+                    <div className="kpi">
+                      <span className="kpi-label">Volume (Latest / 20D Avg)</span>
+                      <span className="kpi-value tabular" style={{ fontSize: 16 }}>
+                        {fmtVol(computedStats.latestVol)}
+                      </span>
+                      <span className="small muted">20D Avg: {fmtVol(computedStats.avgVol20)}</span>
+                    </div>
+                    <div className="kpi">
+                      <span className="kpi-label">50-Day Moving Avg</span>
+                      <span className="kpi-value tabular" style={{ fontSize: 16 }}>
+                        {computedStats.sma50 ? formatInr(computedStats.sma50.toFixed(2)) : "—"}
+                      </span>
+                      <span className="small muted">
+                        {computedStats.sma50 && computedStats.latestClose
+                          ? computedStats.latestClose >= computedStats.sma50
+                            ? "Trading above 50D SMA"
+                            : "Trading below 50D SMA"
+                          : meta?.sector ?? "NSE Equity"}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="small muted">
+                    {seriesLoading ? "Computing metrics from historical series…" : "Load a stock with price history to view key metrics."}
+                  </p>
+                )}
+              </section>
+
+              <section className="card stack">
+                <div className="row-between">
+                  <h2>Trend &amp; Research Summary</h2>
+                  <Link
+                    href={`/research?instrumentId=${encodeURIComponent(assetId)}&name=${encodeURIComponent(meta?.name ?? assetId)}&exchange=${encodeURIComponent(assetId.split(":")[1] || "")}&prompt=${encodeURIComponent(`Build a concise investment thesis, key risks, and catalysts for ${meta?.name ?? assetId} (${assetId}).`)}`}
+                    className="btn btn-sm btn-primary"
+                  >
+                    Run Deep AI Analysis
+                  </Link>
+                </div>
+                {meta?.thesis && meta.risks?.length > 0 ? (
+                  <>
                     <p>{meta.thesis}</p>
                     <div className="grid-2" style={{ marginTop: 6 }}>
                       <div className="stack" style={{ gap: 6 }}>
@@ -380,7 +525,7 @@ export default function AssetWorkspacePage() {
                         </ul>
                       </div>
                       <div className="stack" style={{ gap: 6 }}>
-                        <h3>Catalysts &amp; Data Milestones</h3>
+                        <h3>Catalysts &amp; Milestones</h3>
                         <ul style={{ margin: 0, paddingLeft: 18 }} className="small muted">
                           {meta.catalysts.map((c) => (
                             <li key={c}>{c}</li>
@@ -388,32 +533,71 @@ export default function AssetWorkspacePage() {
                         </ul>
                       </div>
                     </div>
-                    <div className="banner banner-warning" style={{ marginTop: 4 }}>
-                      <strong>Invalidation point</strong>
-                      <span>{meta.invalidation}</span>
+                    {meta.invalidation && (
+                      <div className="banner banner-warning" style={{ marginTop: 4 }}>
+                        <strong>Invalidation point</strong>
+                        <span>{meta.invalidation}</span>
+                      </div>
+                    )}
+                  </>
+                ) : computedStats ? (
+                  <p className="small muted" style={{ lineHeight: 1.6 }}>
+                    <strong>{meta?.name ?? assetId}</strong>
+                    {meta?.sector ? ` (${meta.sector})` : ""} is currently{" "}
+                    {computedStats.sma50 && computedStats.latestClose
+                      ? computedStats.latestClose >= computedStats.sma50
+                        ? `trading above its 50-day moving average (${formatInr(computedStats.sma50.toFixed(2))})`
+                        : `trading below its 50-day moving average (${formatInr(computedStats.sma50.toFixed(2))})`
+                      : "tracked on NSE"}
+                    {computedStats.periodReturn != null
+                      ? ` with a 1-year return of ${fmtPct(computedStats.periodReturn)}`
+                      : ""}
+                    {computedStats.annualizedVol != null
+                      ? ` and annualized volatility of ${computedStats.annualizedVol.toFixed(1)}%`
+                      : ""}
+                    . Use <strong>Stock AI</strong> on the left or click <strong>Run Deep AI Analysis</strong> for a full fundamental &amp; risk thesis.
+                  </p>
+                ) : (
+                  <p className="small muted">
+                    Use <strong>Stock AI</strong> on the left or <strong>Run Deep AI Analysis</strong> to generate a live research thesis for {meta?.name ?? assetId}.
+                  </p>
+                )}
+              </section>
+
+              {evidence && (
+                <section className="card stack">
+                  <h2>Data Source &amp; Provenance</h2>
+                  <div className="stack" style={{ gap: 6, fontSize: 13 }}>
+                    <div>
+                      <strong>Evidence ID:</strong> <span className="mono">{evidence.evidence_id}</span>
                     </div>
-                  </section>
-                </>
+                    <div>
+                      <strong>Locator:</strong> {evidence.locator}
+                    </div>
+                    <div>
+                      <strong>Retrieved:</strong> {formatTimestamp(evidence.retrieved_at)}
+                    </div>
+                  </div>
+                </section>
               )}
             </div>
           )}
 
           {activeTab === "peers" && (
             <section className="card stack">
-              <h2>Same-category fixture peers</h2>
+              <h2>Similar Stocks &amp; Category Peers</h2>
               {peers.length === 0 ? (
-                <p className="muted small">
-                  No other fixture instruments share this asset category in G0 baseline.
-                </p>
+                <p className="muted small">No other stocks in this category right now.</p>
               ) : (
                 <div className="table-wrap">
                   <table>
                     <thead>
                       <tr>
-                        <th>Instrument</th>
+                        <th>Stock</th>
+                        <th>Sector</th>
+                        <th className="num">Price</th>
+                        <th className="num">Day Change</th>
                         <th>Status</th>
-                        <th className="num">Quote / NAV</th>
-                        <th>Freshness</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -422,22 +606,23 @@ export default function AssetWorkspacePage() {
                           <td>
                             <Link
                               href={`/assets/${encodeURIComponent(p.instrument_id)}${runId ? `?runId=${encodeURIComponent(runId)}` : ""}`}
-                              style={{ fontWeight: 600 }}
+                              style={{ fontWeight: 600, display: "block" }}
                             >
-                              {p.instrument_id}
+                              {p.name && p.name !== p.instrument_id ? p.name : p.instrument_id}
                             </Link>
+                            <span className="small muted mono">{p.symbol || p.instrument_id}</span>
+                          </td>
+                          <td className="small muted">{p.sector || ASSET_TYPE_LABELS[p.asset_type]}</td>
+                          <td className="num tabular">{p.latest_price_inr ? formatInr(p.latest_price_inr) : "—"}</td>
+                          <td
+                            className={`num tabular ${p.change_dir === "up" ? "text-pos" : p.change_dir === "down" ? "text-neg" : "muted"}`}
+                          >
+                            {p.change_label || "—"}
                           </td>
                           <td>
                             <Badge
                               label={p.active ? "Active" : "Inactive"}
                               tone={p.active ? "positive" : "negative"}
-                            />
-                          </td>
-                          <td className="num">{formatInr(p.latest_price_inr)}</td>
-                          <td>
-                            <Badge
-                              label={p.status === "ok" ? "Fresh" : "Stale"}
-                              tone={p.status === "ok" ? "neutral" : "warning"}
                             />
                           </td>
                         </tr>
@@ -448,64 +633,26 @@ export default function AssetWorkspacePage() {
               )}
             </section>
           )}
-
-          {activeTab === "evidence" && (
-            <section className="card stack">
-              <h2>Provenance &amp; Usage Rights</h2>
-              {!evidence ? (
-                <p className="muted small">No evidence record bundled for {assetId}.</p>
-              ) : (
-                <div className="stack" style={{ gap: 6, fontSize: 13 }}>
-                  <div>
-                    <strong>Evidence ID:</strong> <span className="mono">{evidence.evidence_id}</span>
-                  </div>
-                  <div>
-                    <strong>Artifact ID:</strong> <span className="mono">{evidence.artifact_id}</span>
-                  </div>
-                  <div>
-                    <strong>Locator:</strong> {evidence.locator}
-                  </div>
-                  <div>
-                    <strong>SHA-256 Digest:</strong>{" "}
-                    <span className="mono" style={{ wordBreak: "break-all" }}>
-                      {evidence.digest}
-                    </span>
-                  </div>
-                  <div>
-                    <strong>Retrieved:</strong> {formatTimestamp(evidence.retrieved_at)}
-                  </div>
-                  <div className="row" style={{ gap: 6, marginTop: 6 }}>
-                    <Badge label={`local_storage: ${evidence.rights.local_storage}`} tone="neutral" />
-                    <Badge label={`local_model: ${evidence.rights.local_model}`} tone="neutral" />
-                    <Badge label={`hosted_model: ${evidence.rights.hosted_model}`} tone="neutral" />
-                    <Badge label={`export: ${evidence.rights.export}`} tone="neutral" />
-                  </div>
-                </div>
-              )}
-            </section>
-          )}
         </div>
 
-        <aside className="card card-tight stack" aria-label="Fixture universe watchlist">
+        <aside className="card card-tight stack" aria-label="Stocks and ETFs watchlist">
           <div className="row-between">
-            <h2 style={{ fontSize: 14 }}>Instrument universe</h2>
+            <h2 style={{ fontSize: 14 }}>Stocks &amp; ETFs</h2>
             <Badge
               label={
                 mode === "checking"
-                  ? "Checking…"
+                  ? "Loading…"
                   : mode === "demo"
-                    ? "Synthetic"
-                    : "Provider catalog"
+                    ? "Demo"
+                    : "Live NSE"
               }
-              tone="neutral"
+              tone={mode === "demo" ? "neutral" : "positive"}
             />
           </div>
           <p className="small muted">
             {mode === "checking" || watchlistLoading
-              ? "Loading instrument catalog…"
-              : mode === "demo"
-                ? "Canonical synthetic examples"
-                : `${watchlistTotal.toLocaleString("en-IN")} authorized NSE/BSE identities.`}
+              ? "Loading stocks…"
+              : `${watchlistTotal.toLocaleString("en-IN")} tracked instruments`}
           </p>
           <input
             type="search"
@@ -556,9 +703,11 @@ export default function AssetWorkspacePage() {
                     textDecoration: "none",
                   }}
                 >
-                  <div className="stack" style={{ gap: 1 }}>
-                    <strong style={{ fontSize: 13 }}>{inst.instrument_id}</strong>
-                    <span className="small muted" style={{ fontSize: 11 }}>
+                  <div className="stack" style={{ gap: 1, minWidth: 0 }}>
+                    <strong style={{ fontSize: 13, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {inst.symbol || (inst.name && inst.name !== inst.instrument_id ? inst.name : inst.instrument_id)}
+                    </strong>
+                    <span className="small muted" style={{ fontSize: 11, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                       {inst.name && inst.name !== inst.instrument_id ? inst.name : ASSET_TYPE_LABELS[inst.asset_type]}
                     </span>
                   </div>

@@ -414,9 +414,11 @@ export function SideAiPanel(props: SideAiPanelProps) {
             <strong style={{ fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {stockLabel}
             </strong>
-            <span className="small muted mono" style={{ fontSize: 10.5 }}>
-              {instrumentId}
-            </span>
+            {symbol && symbol !== stockLabel && (
+              <span className="small muted mono" style={{ fontSize: 10.5 }}>
+                {symbol}
+              </span>
+            )}
           </div>
           {priceInr && (
             <span className="tabular" style={{ fontSize: 12, fontWeight: 600, whiteSpace: "nowrap" }}>

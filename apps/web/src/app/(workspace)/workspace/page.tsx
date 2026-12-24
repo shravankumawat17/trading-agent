@@ -72,7 +72,7 @@ export default function WorkspaceOverviewPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
   const [entryCount, setEntryCount] = useState<number>(0);
-  const [leftRailMode, setLeftRailMode] = useState<"watchlist" | "ai">("ai");
+  const [leftRailMode, setLeftRailMode] = useState<"watchlist" | "ai">("watchlist");
   const [heroPrompt, setHeroPrompt] = useState("");
 
   const {
@@ -173,7 +173,7 @@ export default function WorkspaceOverviewPage() {
       if (moverFilter === "losers") return inst.change_dir === "down";
       return true;
     });
-    return base.slice(0, 5);
+    return base.slice(0, 8);
   }, [filtered, moverFilter]);
 
   const startIdx = (currentPage - 1) * PAGE_SIZE;
@@ -207,9 +207,9 @@ export default function WorkspaceOverviewPage() {
             {connectionState === "checking"
               ? "Checking backend and data provider connection…"
               : connectionState === "connected_live"
-                ? `Local PostgreSQL · ${isUpstox ? "Upstox live feed connected" : "Synthetic catalog"}`
+                ? `${isPg ? "Local PostgreSQL" : "Live Market Feed"} · ${isUpstox ? "Upstox NSE/BSE connected" : "Local catalog"}`
                 : connectionState === "auth_required"
-                  ? `Local PostgreSQL · Upstox authorization required (${health?.upstox_status ?? "check"})`
+                  ? `Upstox authorization required (${health?.upstox_status ?? "check"})`
                   : connectionState === "connected_fixture"
                     ? "Local Fixture API · Synthetic catalog active"
                     : connectionState === "unavailable"
@@ -229,28 +229,16 @@ export default function WorkspaceOverviewPage() {
         </div>
       </div>
 
-      {/* Hero AI Research Agent Command Card */}
-      <section className="ai-hero-card" aria-label="AI Research Agent">
-        <div className="ai-hero-top">
-          <div className="stack" style={{ gap: 6 }}>
-            <span className="ai-hero-badge">
-              <IconSparkles size={13} />
-              <span>Autonomous AI Research Agent</span>
-            </span>
-            <h2 className="ai-hero-title">
-              Ask the AI Research Agent or launch a Deep INR Allocation Scan
+      {/* Compact AI Research Command Bar */}
+      <section className="ai-hero-card" aria-label="AI Research Agent" style={{ padding: "18px 22px", gap: 12 }}>
+        <div className="ai-hero-top" style={{ alignItems: "center" }}>
+          <div className="stack" style={{ gap: 4 }}>
+            <h2 className="ai-hero-title" style={{ fontSize: 18, margin: 0 }}>
+              Ask the AI Research Agent
             </h2>
-            <p className="ai-hero-sub">
-              Screens NSE/BSE equities, ETFs, mutual funds &amp; commodities, verifies quote freshness,
-              checks citations, and computes whole-share INR sizing.
-            </p>
           </div>
           <div className="ai-hero-ctas">
-            <Link href="/research" className="btn btn-primary">
-              <IconSparkles size={15} />
-              <span>Open AI Studio</span>
-            </Link>
-            <Link href="/research?mode=scan" className="btn ai-hero-secondary-btn">
+            <Link href="/research?mode=scan" className="btn btn-sm ai-hero-secondary-btn">
               <span>Deep INR Scan</span>
               <IconArrowRight size={14} />
             </Link>
@@ -263,7 +251,7 @@ export default function WorkspaceOverviewPage() {
             className="ai-hero-input"
             value={heroPrompt}
             onChange={(e) => setHeroPrompt(e.target.value)}
-            placeholder="Ask anything: e.g. Screen NSE stocks under ₹500, or compare Nifty 50 ETF vs Gold ETF for 6 months…"
+            placeholder="Search or ask: e.g. Analyze Reliance vs TCS, or allocate ₹5,000 for 30 days…"
             aria-label="Ask the AI Research Agent"
           />
           <button type="submit" className="btn btn-primary">
@@ -274,9 +262,9 @@ export default function WorkspaceOverviewPage() {
 
         <div className="ai-hero-chips">
           {[
-            "Allocate ₹5,000 across Indian equities for 30 days",
-            "Compare Nifty 50 ETF vs Gold ETF for 90 days",
-            "Screen top liquid NSE stocks under ₹500",
+            "Allocate ₹5,000 across NSE equities for 30 days",
+            "Compare Reliance vs TCS momentum",
+            "Screen liquid NSE stocks under ₹500",
           ].map((promptText) => (
             <Link
               key={promptText}
@@ -497,6 +485,7 @@ export default function WorkspaceOverviewPage() {
               <div className="mover-cards-grid">
                 {highlightedInstruments.map((inst) => {
                   const sym = inst.symbol || inst.instrument_id;
+                  const exchangeLabel = inst.instrument_id.split(":")[1] || ASSET_TYPE_LABELS[inst.asset_type];
                   return (
                     <article key={inst.instrument_id} className="mover-card">
                       <div className="row-between" style={{ gap: 8 }}>
@@ -507,8 +496,8 @@ export default function WorkspaceOverviewPage() {
                         >
                           {getMonogramText(sym)}
                         </span>
-                        <span className="small muted" style={{ fontSize: 11 }}>
-                          {inst.instrument_id.split(":")[1] || ASSET_TYPE_LABELS[inst.asset_type]}
+                        <span className="small muted" style={{ fontSize: 11, fontWeight: 600 }}>
+                          {exchangeLabel}
                         </span>
                       </div>
 
@@ -527,7 +516,20 @@ export default function WorkspaceOverviewPage() {
                         >
                           {sym}
                         </Link>
-                        <div className="tabular" style={{ fontSize: 16, fontWeight: 700 }}>
+                        {inst.name && inst.name !== sym && (
+                          <span
+                            className="small muted"
+                            style={{
+                              fontSize: 11.5,
+                              whiteSpace: "nowrap",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                            }}
+                          >
+                            {inst.name}
+                          </span>
+                        )}
+                        <div className="tabular" style={{ fontSize: 16, fontWeight: 700, marginTop: 2 }}>
                           {inst.latest_price_inr ? formatInr(inst.latest_price_inr) : "—"}
                         </div>
                         <div
@@ -543,7 +545,7 @@ export default function WorkspaceOverviewPage() {
                                   : "var(--text-muted)",
                           }}
                         >
-                          {inst.change_label && inst.change_label !== "—" ? inst.change_label : "No 1D delta"}
+                          {inst.change_label && inst.change_label !== "—" ? inst.change_label : "Live quote"}
                         </div>
                       </div>
 
@@ -654,36 +656,54 @@ export default function WorkspaceOverviewPage() {
                               : mode === "demo"
                                 ? "info"
                                 : "positive";
+                        const sym = inst.symbol || inst.instrument_id;
+                        const exchangeTag = inst.instrument_id.split(":")[1] || ASSET_TYPE_LABELS[inst.asset_type];
+                        const deltaClass =
+                          inst.change_dir === "up"
+                            ? "delta-pill delta-up"
+                            : inst.change_dir === "down"
+                              ? "delta-pill delta-down"
+                              : "delta-pill delta-flat";
                         return (
                           <tr key={inst.instrument_id}>
                             <td>
-                              <Link
-                                href={`/assets/${encodeURIComponent(inst.instrument_id)}`}
-                                style={{ fontWeight: 600, color: "var(--text-primary)", textDecoration: "none" }}
-                              >
-                                {inst.symbol || inst.instrument_id}
-                              </Link>
-                              <div className="small muted">
-                                {inst.name && inst.name !== inst.symbol ? `${inst.name} · ` : ""}
-                                <span className="mono">{ASSET_TYPE_LABELS[inst.asset_type]}</span>
+                              <div className="row" style={{ gap: 10, alignItems: "center" }}>
+                                <span
+                                  className="ticker-monogram"
+                                  style={{ background: getMonogramColor(sym) }}
+                                  aria-hidden="true"
+                                >
+                                  {getMonogramText(sym)}
+                                </span>
+                                <div style={{ minWidth: 0 }}>
+                                  <div className="row" style={{ gap: 6, alignItems: "center" }}>
+                                    <Link
+                                      href={`/assets/${encodeURIComponent(inst.instrument_id)}`}
+                                      style={{ fontWeight: 600, color: "var(--text-primary)", textDecoration: "none" }}
+                                    >
+                                      {sym}
+                                    </Link>
+                                    <span className="exchange-tag">{exchangeTag}</span>
+                                  </div>
+                                  <div className="small muted" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: 260 }}>
+                                    {inst.name && inst.name !== inst.symbol ? inst.name : ASSET_TYPE_LABELS[inst.asset_type]}
+                                  </div>
+                                </div>
                               </div>
                             </td>
                             <td className="num tabular" style={{ fontWeight: 600 }}>
                               {inst.latest_price_inr ? formatInr(inst.latest_price_inr) : "—"}
                             </td>
-                            <td
-                              className="num tabular"
-                              style={{
-                                fontWeight: 600,
-                                color:
-                                  inst.change_dir === "up"
-                                    ? "var(--pos-fg)"
+                            <td className="num tabular">
+                              <span className={deltaClass}>
+                                {inst.change_label && inst.change_label !== "—"
+                                  ? inst.change_dir === "up"
+                                    ? `▲ ${inst.change_label}`
                                     : inst.change_dir === "down"
-                                      ? "var(--neg-fg)"
-                                      : "var(--text-muted)",
-                              }}
-                            >
-                              {inst.change_label && inst.change_label !== "—" ? inst.change_label : "—"}
+                                      ? `▼ ${inst.change_label}`
+                                      : inst.change_label
+                                  : "—"}
+                              </span>
                             </td>
                             <td>
                               <Badge label={statusLabel} tone={statusTone} />
@@ -968,7 +988,7 @@ export default function WorkspaceOverviewPage() {
                   <div className="stack" style={{ gap: 6, marginTop: 8 }}>
                     <div className="row-between small">
                       <span className="muted">Storage</span>
-                      <strong>{isPg ? "PostgreSQL" : mode === "live" ? "Fixture API" : "Browser State"}</strong>
+                      <strong>{isPg ? "PostgreSQL" : isUpstox ? "Upstox Live (In-Memory)" : mode === "live" ? "Fixture API" : "Browser State"}</strong>
                     </div>
                     <div className="row-between small">
                       <span className="muted">Market Feed</span>

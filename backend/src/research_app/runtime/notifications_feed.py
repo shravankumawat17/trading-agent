@@ -353,6 +353,7 @@ def build_ai_market_brief(
     *,
     focus: str | None = None,
     now: datetime | None = None,
+    use_llm: bool = True,
 ) -> tuple[NotificationItem, str]:
     """Synthesize a concise AI market & news brief using the configured model gateway."""
     load_ignored_env_file()
@@ -367,7 +368,7 @@ def build_ai_market_brief(
     focus_note = f"User focus: {focus.strip()}\n" if focus and focus.strip() else ""
 
     prompt = (
-        "You are RupeeLens Market Pulse, an Indian equity and AI-sector alert assistant.\n"
+        "You are Outvis Market Pulse, an Indian equity and AI-sector alert assistant.\n"
         f"{focus_note}"
         "Live market fluctuations:\n"
         f"{moves_text}\n\n"
@@ -380,14 +381,14 @@ def build_ai_market_brief(
 
     summary_text = ""
     used_provider = provider
-    if provider != "fake":
+    if use_llm and provider != "fake":
         try:
             gateway = gateway_from_environment()
-            result = gateway.complete(prompt)
-            candidate = (result.content or "").strip()
-            if candidate and not candidate.startswith("[fake-"):
+            model_result, usage = gateway.generate(prompt)
+            candidate = (model_result.summary or "").strip()
+            if candidate and not candidate.startswith("[fake-") and not model_result.synthetic:
                 summary_text = candidate
-                used_provider = result.provider
+                used_provider = usage.provider
         except (ModelGatewayError, OSError, ValueError, RuntimeError):
             used_provider = f"{provider}-fallback"
 
@@ -476,7 +477,7 @@ def get_notification_feed(
         ai_brief = _AI_BRIEF_CACHE[1]
         ai_provider = (os.getenv("MODEL_PROVIDER") or "fake").strip().lower()
     else:
-        ai_brief, ai_provider = build_ai_market_brief(fluctuations, news_items, now=now)
+        ai_brief, ai_provider = build_ai_market_brief(fluctuations, news_items, now=now, use_llm=False)
         _AI_BRIEF_CACHE = (now_mono, ai_brief)
 
     combined: list[NotificationItem] = [ai_brief]

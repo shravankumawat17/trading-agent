@@ -331,6 +331,41 @@ export function IconExternalLink(props: IconProps) {
   );
 }
 
+export function IconPaperclip(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+    </Base>
+  );
+}
+
+export function IconBrain(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M9.5 2A2.5 2.5 0 0 1 12 4.5v15a2.5 2.5 0 0 1-4.96.44 2.5 2.5 0 0 1-2.96-3.08 3 3 0 0 1-.34-5.58 2.5 2.5 0 0 1 1.32-4.24 2.5 2.5 0 0 1 4.44-2.54Z" />
+      <path d="M14.5 2A2.5 2.5 0 0 0 12 4.5v15a2.5 2.5 0 0 0 4.96.44 2.5 2.5 0 0 0 2.96-3.08 3 3 0 0 0 .34-5.58 2.5 2.5 0 0 0-1.32-4.24 2.5 2.5 0 0 0-4.44-2.54Z" />
+    </Base>
+  );
+}
+
+export function IconTrendingUp(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="m22 7-8.5 8.5-5-5L2 17" />
+      <path d="M16 7h6v6" />
+    </Base>
+  );
+}
+
+export function IconTrendingDown(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="m22 17-8.5-8.5-5 5L2 7" />
+      <path d="M16 17h6v-6" />
+    </Base>
+  );
+}
+
 export function IconGitHub({ size = 16, ...props }: IconProps) {
   return (
     <svg

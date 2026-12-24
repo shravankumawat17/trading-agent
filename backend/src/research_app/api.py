@@ -49,7 +49,14 @@ from .ingestion.upstox_auth import UpstoxAuthError, UpstoxAuthManager, load_igno
 from .observability import METRICS, configure_logging, correlation_context, log_event, request_id_var
 from .portfolio.calculations.ledger import value_portfolio_ledger
 from .portfolio.repository import IdempotencyConflictError
-from .runtime.market_data import auth_manager, cache_stats
+from .runtime.market_data import (
+    FEATURED_INDIAN_IDS,
+    asset_series as upstox_asset_series,
+    auth_manager,
+    cache_stats,
+    catalog as upstox_catalog,
+    live_quotes_map as upstox_live_quotes_map,
+)
 from .runtime.notifications_feed import (
     NotificationFeedResponse,
     NotificationItem,
@@ -283,9 +290,14 @@ def create_app(
     def health():
         upstox_st = auth_mgr.status() if os.getenv("DATA_PROVIDER") == "upstox" else None
         configured_token = (os.getenv("APP_ACCESS_TOKEN") or "").strip()
+        upstox_live = (
+            os.getenv("DATA_PROVIDER") == "upstox"
+            and os.getenv("UPSTOX_OWNER_CONSENT") == "1"
+            and bool(auth_mgr.get_active_token())
+        )
         return {
             "status": "ok",
-            "mode": "integrated_postgres" if pg_service else "synthetic_fixture",
+            "mode": "integrated_postgres" if pg_service else ("upstox_live" if upstox_live else "synthetic_fixture"),
             "persistence": "postgresql" if pg_service else "memory",
             "model_provider": os.getenv("MODEL_PROVIDER", "fake"),
             "data_provider": os.getenv("DATA_PROVIDER", "synthetic"),
@@ -607,6 +619,100 @@ def create_app(
                 return res if isinstance(res, dict) else {"items": res}
             except ValueError as exc:
                 raise HTTPException(503, str(exc)) from exc
+        if os.getenv("DATA_PROVIDER", "synthetic") != "synthetic":
+            from .runtime.market_data import public_list_instruments
+
+            res = public_list_instruments(
+                q=q,
+                exchange=exchange,
+                asset_type=asset_type,
+                page=page,
+                page_size=page_size,
+                with_quotes=with_quotes,
+                paginate=paginate,
+            )
+            return res if isinstance(res, dict) else {"items": res}
+        if (
+            os.getenv("DATA_PROVIDER") == "upstox"
+            and os.getenv("UPSTOX_OWNER_CONSENT") == "1"
+            and auth_mgr.get_active_token()
+        ):
+            try:
+                all_insts = upstox_catalog()
+            except ValueError as exc:
+                raise HTTPException(503, str(exc)) from exc
+            featured_rank = {fid: idx for idx, fid in enumerate(FEATURED_INDIAN_IDS)}
+            all_insts_sorted = sorted(
+                all_insts,
+                key=lambda i: (
+                    0 if i.instrument_id in featured_rank else 1,
+                    featured_rank.get(i.instrument_id, 999999),
+                    0 if ":NSE:" in i.instrument_id else 1,
+                    i.instrument_id,
+                ),
+            )
+            q_lower = q.strip().lower()
+            filtered = [
+                i
+                for i in all_insts_sorted
+                if (asset_type == "all" or i.asset_type.value == asset_type)
+                and (exchange == "all" or f":{exchange.upper()}:" in i.instrument_id)
+                and (
+                    not q_lower
+                    or q_lower in i.instrument_id.lower()
+                    or q_lower in i.name.lower()
+                    or q_lower in (i.symbol or "").lower()
+                )
+            ]
+            if q_lower:
+                filtered.sort(
+                    key=lambda i: (
+                        0
+                        if (i.symbol or "").lower() == q_lower
+                        else 1
+                        if (i.symbol or "").lower().startswith(q_lower)
+                        else 2
+                        if i.instrument_id in featured_rank
+                        else 3
+                        if i.name.lower().startswith(q_lower)
+                        else 4,
+                        featured_rank.get(i.instrument_id, 999999),
+                        0 if ":NSE:" in i.instrument_id else 1,
+                        i.instrument_id,
+                    )
+                )
+            total = len(filtered)
+            safe_page = max(1, page)
+            safe_size = max(1, min(100, page_size))
+            start = (safe_page - 1) * safe_size if paginate else 0
+            page_insts = filtered[start : start + safe_size] if paginate else filtered[:40]
+            quotes = upstox_live_quotes_map([i.instrument_id for i in page_insts]) if with_quotes else {}
+            items = []
+            for i in page_insts:
+                qinfo = quotes.get(i.instrument_id, {})
+                items.append(
+                    {
+                        **i.model_dump(mode="json"),
+                        "latest_price_inr": qinfo.get("latest_price_inr"),
+                        "status": qinfo.get("status", "missing"),
+                        "quote_status": qinfo.get("quote_status", "missing"),
+                        "change_label": qinfo.get("change_label", "—"),
+                        "change_dir": qinfo.get("change_dir", "flat"),
+                        "as_of": qinfo.get("observed_at"),
+                        "evidence_id": qinfo.get("evidence_id"),
+                        "source_id": qinfo.get("source_id", "upstox"),
+                        "synthetic": False,
+                    }
+                )
+            if paginate:
+                return {
+                    "items": items,
+                    "total": total,
+                    "page": safe_page,
+                    "page_size": safe_size,
+                    "total_pages": max(1, (total + safe_size - 1) // safe_size),
+                }
+            return {"items": items}
         now = clock.now()
         items = []
         for ident, price, active, atype in FIXTURE_INSTRUMENTS:
@@ -645,6 +751,25 @@ def create_app(
         if pg_service:
             try:
                 ser = pg_service.get_asset_series(asset_id)
+            except ValueError as exc:
+                raise HTTPException(503, str(exc)) from exc
+            if ser is None:
+                raise HTTPException(404, "Unknown instrument")
+            return ser
+        if os.getenv("DATA_PROVIDER", "synthetic") != "synthetic":
+            from .runtime.market_data import public_asset_series
+
+            ser = public_asset_series(asset_id)
+            if ser is None:
+                raise HTTPException(404, f"Historical series unavailable for {asset_id}")
+            return ser
+        if (
+            os.getenv("DATA_PROVIDER") == "upstox"
+            and os.getenv("UPSTOX_OWNER_CONSENT") == "1"
+            and auth_mgr.get_active_token()
+        ):
+            try:
+                ser = upstox_asset_series(asset_id)
             except ValueError as exc:
                 raise HTTPException(503, str(exc)) from exc
             if ser is None:

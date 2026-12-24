@@ -63,7 +63,12 @@ function deriveConnectionState(
   if (health?.data_provider === "upstox" && health.upstox_status !== "connected") {
     return "auth_required";
   }
-  if (health?.persistence === "postgresql") return "connected_live";
+  if (
+    health?.persistence === "postgresql" ||
+    (health?.data_provider === "upstox" && health?.upstox_status === "connected")
+  ) {
+    return "connected_live";
+  }
   if (health) return "connected_fixture";
   return "unavailable";
 }

@@ -9,15 +9,18 @@ import { createApiClient } from "@/api/client-wrapper/client";
 import { parseApiError } from "@/api/client-wrapper/errors";
 import type { Run, RunEvent } from "@/api/client-wrapper/types";
 import { IntakeForm } from "@/components/intake/IntakeForm";
+import { AiLeftSidebar, type BackgroundTaskSummary } from "@/components/research/AiLeftSidebar";
 import { Badge } from "@/components/ui/Badge";
 import {
   IconArrowUp,
+  IconBrain,
   IconChevronDown,
   IconClock,
   IconCopy,
   IconCpu,
   IconFileText,
   IconPanelLeft,
+  IconPaperclip,
   IconPlus,
   IconSearch,
   IconStop,
@@ -26,6 +29,11 @@ import {
 import { type DemoChatMessage, demoAdapter } from "@/lib/demo-adapter";
 import { DEMO_SUBAGENT_SAMPLES } from "@/lib/demo-fixtures";
 import { formatTimestamp, runStatusMeta } from "@/lib/format";
+import {
+  type AttachedLocalDoc,
+  buildPromptWithDocs,
+  parseLocalDocument,
+} from "@/lib/local-doc-parser";
 import { useWorkspace } from "@/lib/workspace-context";
 
 interface ApiMessageRow {
@@ -188,12 +196,49 @@ export default function SessionPage() {
   const [sessionLoadError, setSessionLoadError] = useState<string | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(true);
+  const [showBrain, setShowBrain] = useState(true);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [openTraces, setOpenTraces] = useState<Record<string, boolean>>({});
 
   const [composerText, setComposerText] = useState("");
+  const [attachedDocs, setAttachedDocs] = useState<AttachedLocalDoc[]>([]);
+  const [docLoading, setDocLoading] = useState(false);
   const [showRevision, setShowRevision] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const savedBrain = window.localStorage.getItem("ira-show-brain");
+    if (savedBrain === "0") setShowBrain(false);
+  }, []);
+
+  const handleToggleBrain = (next: boolean) => {
+    setShowBrain(next);
+    try {
+      window.localStorage.setItem("ira-show-brain", next ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setDocLoading(true);
+    try {
+      const parsed: AttachedLocalDoc[] = [];
+      for (const file of Array.from(files)) {
+        parsed.push(await parseLocalDocument(file));
+      }
+      setAttachedDocs((prev) => [...prev, ...parsed]);
+    } catch {
+      setStatusNote("Could not read one of the selected files.");
+    } finally {
+      setDocLoading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
 
   // Live/active replay state — composer stays UNLOCKED so user can queue follow-up questions while running
   const [activeReplayStep, setActiveReplayStep] = useState<number>(-1);
@@ -508,9 +553,14 @@ export default function SessionPage() {
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    const content = composerText.trim();
-    if (!content) return;
+    const raw = composerText.trim();
+    if (!raw && attachedDocs.length === 0) return;
+    const content = buildPromptWithDocs(
+      raw || `Analyze attached document(s): ${attachedDocs.map((d) => d.name).join(", ")}`,
+      attachedDocs,
+    );
     setComposerText("");
+    setAttachedDocs([]);
     setStatusNote(null);
 
     if (mode === "demo") {
@@ -594,8 +644,50 @@ export default function SessionPage() {
     ["running", "RUNNING", "QUEUED", "queued"].includes(a.status),
   ).length;
 
+  const backgroundTasks: BackgroundTaskSummary[] = useMemo(() => {
+    const list: BackgroundTaskSummary[] = runs.map((r) => ({
+      id: r.id,
+      label: `Run v${r.version}`,
+      status:
+        r.status === "RUNNING"
+          ? "running"
+          : r.status === "QUEUED"
+            ? "queued"
+            : r.status === "COMPLETE" || r.status === "PARTIAL"
+              ? "complete"
+              : "failed",
+      stage: r.stage,
+      href: `/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(r.id)}`,
+    }));
+    for (const wt of workerTasks) {
+      list.push({
+        id: wt.id,
+        label: wt.task_type,
+        status:
+          wt.status === "RUNNING"
+            ? "running"
+            : wt.status === "QUEUED"
+              ? "queued"
+              : wt.status === "SUCCEEDED"
+                ? "complete"
+                : "failed",
+        stage: `Attempt ${wt.attempt_count}/${wt.attempt_limit}`,
+      });
+    }
+    return list;
+  }, [runs, sessionId, workerTasks]);
+
   return (
-    <div className={`chat-studio-shell ${drawerOpen && hasSubagents ? "" : "drawer-closed"}`}>
+    <div className="ai-env-shell">
+      <AiLeftSidebar
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        showBrain={showBrain}
+        onToggleBrain={handleToggleBrain}
+        backgroundTasks={backgroundTasks}
+      />
+
+    <div className={`chat-studio-shell ${drawerOpen && hasSubagents ? "" : "drawer-closed"}`} style={{ flex: 1, minWidth: 0 }}>
       {/* Collapsible Left Subagents & Research Activity Drawer — only rendered when multi-stage worker tasks exist */}
       {drawerOpen && hasSubagents && (
         <aside className="subagents-drawer" aria-label="Subagents and research tasks">
@@ -696,6 +788,15 @@ export default function SessionPage() {
       <div className="chat-main-pane">
         <div className="chat-pane-header">
           <div className="row" style={{ gap: 10, minWidth: 0 }}>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setHistoryOpen((v) => !v)}
+              aria-label="Toggle previous chats sidebar"
+              title="Toggle history & controls"
+            >
+              <IconPanelLeft size={15} />
+            </button>
             {hasSubagents && (
               <button
                 type="button"
@@ -704,8 +805,8 @@ export default function SessionPage() {
                 aria-expanded={drawerOpen}
                 aria-label="Toggle subagents sidebar"
               >
-                <IconPanelLeft size={14} />
-                <span>Subagents</span>
+                <IconBrain size={14} />
+                <span>Subagents ({subagentItems.length})</span>
               </button>
             )}
             <div style={{ minWidth: 0 }}>
@@ -867,7 +968,7 @@ export default function SessionPage() {
               }
 
               const trace = buildTraceForMessage(m, mode, runEvents);
-              const isOpen = Boolean(openTraces[m.id]);
+              const isOpen = openTraces[m.id] ?? showBrain;
 
               return (
                 <article key={m.id} className="chat-msg-assistant">
@@ -1149,6 +1250,28 @@ export default function SessionPage() {
             )}
 
             <form onSubmit={handleSend} className="chat-composer-box">
+              {attachedDocs.length > 0 && (
+                <section className="ai-env-doc-strip" aria-label="Attached local documents">
+                  {attachedDocs.map((doc) => (
+                    <div key={doc.id} className="ai-env-doc-chip">
+                      <IconFileText size={13} style={{ color: "var(--accent)", flexShrink: 0 }} />
+                      <div className="ai-env-doc-meta">
+                        <strong>{doc.name}</strong>
+                        <span>{doc.previewNote}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="ai-env-doc-remove"
+                        onClick={() => setAttachedDocs((prev) => prev.filter((d) => d.id !== doc.id))}
+                        aria-label={`Remove ${doc.name}`}
+                      >
+                        <IconX size={12} />
+                      </button>
+                    </div>
+                  ))}
+                </section>
+              )}
+
               <label htmlFor="followup-input" className="sr-only">
                 Ask a research question or queue a follow-up while running
               </label>
@@ -1160,24 +1283,39 @@ export default function SessionPage() {
                 placeholder={
                   isEngineBusy
                     ? "Ask another question while it runs — it will be queued automatically…"
-                    : "Ask a follow-up about candidates, exclusions, stale data, risks, or allocation…"
+                    : "Ask a follow-up, attach a PDF report, or explore risks & allocations…"
                 }
                 rows={2}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
-                    if (composerText.trim() && !submitting) {
+                    if ((composerText.trim() || attachedDocs.length > 0) && !submitting) {
                       e.currentTarget.form?.requestSubmit();
                     }
                   }
                 }}
               />
               <div className="row-between">
-                <span className="small muted" style={{ fontSize: 11.5 }}>
-                  {mode === "demo"
-                    ? "Synthetic replay · Enter to send · Ask anytime even while running"
-                    : "PostgreSQL persisted · Worker responds asynchronously · Enter to send"}
-                </span>
+                <div className="row" style={{ gap: 8 }}>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    accept=".pdf,.txt,.csv,.md,.json"
+                    onChange={handleFilePick}
+                    className="sr-only"
+                    aria-label="Upload PDF or document from your computer"
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={docLoading}
+                  >
+                    <IconPaperclip size={13} />
+                    <span>{docLoading ? "Reading…" : "Upload PDF / Doc"}</span>
+                  </button>
+                </div>
                 <div className="row" style={{ gap: 8 }}>
                   {isEngineBusy && (
                     <button type="button" className="chat-stop-btn" onClick={handleStop}>
@@ -1188,7 +1326,7 @@ export default function SessionPage() {
                   <button
                     type="submit"
                     className="composer-send-btn"
-                    disabled={submitting || !composerText.trim()}
+                    disabled={submitting || (!composerText.trim() && attachedDocs.length === 0)}
                     aria-label={isEngineBusy ? "Queue follow-up question" : "Send follow-up message"}
                     title={isEngineBusy ? "Queue question while running" : "Send message"}
                   >
@@ -1200,6 +1338,7 @@ export default function SessionPage() {
           </div>
         </div>
       </div>
+    </div>
     </div>
   );
 }

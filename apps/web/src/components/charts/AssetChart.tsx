@@ -392,7 +392,7 @@ export function AssetChart({ series }: { series: AssetSeries }) {
               )}
             </thead>
             <tbody>
-              {visiblePoints.map((pt) =>
+              {[...visiblePoints].reverse().map((pt) =>
                 isNav && "nav" in pt ? (
                   <tr key={pt.timestamp}>
                     <td>{formatTimestamp(pt.timestamp)}</td>

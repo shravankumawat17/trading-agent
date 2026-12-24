@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from research_app.contracts import AssetSeries, AssetType, Candle, DatasetSnapshot, DataStatus, ResearchRequest
+from research_app.contracts import AssetSeries, AssetType, Candle, DatasetSnapshot, DataStatus, InstrumentIdentity, ResearchRequest
 from research_app.ingestion.artifacts import LocalArtifactStore
 from research_app.ingestion.http import ProviderHTTPClient
 from research_app.ingestion.normalization import json_loads_strict
@@ -24,7 +26,9 @@ from research_app.observability import METRICS
 from research_app.screening.engine import DEFAULT_BUY_FEE_INR
 
 _CATALOG_CACHE: tuple[float, list] | None = None
-_CATALOG_TTL_SECONDS = 300.0
+_CATALOG_TTL_SECONDS = 3600.0
+_CATALOG_DISK_TTL_SECONDS = 21600.0
+_CATALOG_LOCK = threading.Lock()
 _QUOTE_CACHE: dict[str, tuple[float, dict]] = {}
 _QUOTE_TTL_SECONDS = 60.0
 
@@ -33,11 +37,15 @@ FEATURED_INDIAN_IDS: tuple[str, ...] = (
     "eq:NSE:INE467B01029",  # TCS
     "eq:NSE:INE040A01034",  # HDFC Bank
     "eq:NSE:INE009A01021",  # Infosys
+    "eq:NSE:INE155A01022",  # Tata Motors
+    "eq:NSE:INE423A01024",  # Adani Enterprises
     "eq:NSE:INE090A01021",  # ICICI Bank
     "eq:NSE:INE062A01020",  # State Bank of India
     "eq:NSE:INE397D01024",  # Bharti Airtel
     "eq:NSE:INE154A01025",  # ITC
     "eq:NSE:INE018A01030",  # Larsen & Toubro
+    "eq:NSE:INE742F01042",  # Adani Ports
+    "eq:NSE:INE081A01020",  # Tata Steel
     "eq:NSE:INE238A01034",  # Axis Bank
     "eq:NSE:INE237A01028",  # Kotak Mahindra Bank
     "eq:NSE:INE030A01027",  # Hindustan Unilever
@@ -47,8 +55,6 @@ FEATURED_INDIAN_IDS: tuple[str, ...] = (
     "eq:NSE:INE585B01010",  # Maruti Suzuki
     "eq:NSE:INE752E01010",  # Power Grid
     "eq:NSE:INE021A01026",  # Asian Paints
-    "eq:NSE:INE155A01022",  # Tata Motors
-    "eq:NSE:INE081A01020",  # Tata Steel
 )
 
 
@@ -293,6 +299,39 @@ async def market_adapter(*, before_request: Any = None):
         await adapter.aclose()
 
 
+def _catalog_disk_path() -> Path:
+    root = Path(__file__).resolve().parents[4]
+    return root / ".local" / "upstox" / "catalog_cache.json"
+
+
+def _load_catalog_from_disk() -> list[InstrumentIdentity] | None:
+    path = _catalog_disk_path()
+    if not path.is_file():
+        return None
+    try:
+        age = time.time() - path.stat().st_mtime
+        if age > _CATALOG_DISK_TTL_SECONDS:
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, list) or not raw:
+            return None
+        return [InstrumentIdentity.model_validate(item) for item in raw]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _save_catalog_to_disk(instruments: list) -> None:
+    path = _catalog_disk_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = [i.model_dump(mode="json") for i in instruments]
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.replace(path)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 async def market_catalog(adapter):
     global _CATALOG_CACHE
     # Only cache when using the real UpstoxAdapter so test mock adapters never leak across tests.
@@ -301,12 +340,25 @@ async def market_catalog(adapter):
     if use_cache and _CATALOG_CACHE is not None and now_mono - _CATALOG_CACHE[0] < _CATALOG_TTL_SECONDS:
         METRICS.inc("cache.catalog.hit")
         return _CATALOG_CACHE[1]
+    if use_cache:
+        with _CATALOG_LOCK:
+            now_mono = time.monotonic()
+            if _CATALOG_CACHE is not None and now_mono - _CATALOG_CACHE[0] < _CATALOG_TTL_SECONDS:
+                METRICS.inc("cache.catalog.hit")
+                return _CATALOG_CACHE[1]
+            disk_items = _load_catalog_from_disk()
+            if disk_items is not None:
+                METRICS.inc("cache.catalog.disk_hit")
+                _CATALOG_CACHE = (now_mono, disk_items)
+                return disk_items
     METRICS.inc("cache.catalog.miss")
     result = await adapter.instruments(datetime.now(UTC))
     if result.status not in {DataStatus.OK, DataStatus.PARTIAL} or not result.instruments:
         raise ValueError(f"Upstox instrument catalog unavailable: {result.error or result.status.value}")
     if use_cache:
-        _CATALOG_CACHE = (now_mono, result.instruments)
+        with _CATALOG_LOCK:
+            _CATALOG_CACHE = (time.monotonic(), result.instruments)
+            _save_catalog_to_disk(result.instruments)
     return result.instruments
 
 
@@ -408,16 +460,65 @@ def live_quotes_with_observations(instrument_ids: list[str]) -> tuple[dict[str, 
             now = datetime.now(UTC)
             res = await adapter.quotes(targets[:500], now)
             observations_out.extend(res.observations)
+
+            # Extract 1D net_change / previous close from raw Upstox quote artifacts when available.
+            raw_deltas: dict[str, tuple[str, str]] = {}
+            for aid in res.artifact_ids:
+                try:
+                    raw_text = adapter.pipeline.artifacts.get(aid, "owner_display")
+                    payload = json_loads_strict(raw_text)
+                    data_map = payload.get("data") if isinstance(payload, dict) else None
+                    if not isinstance(data_map, dict):
+                        continue
+                    for _k, qrow in data_map.items():
+                        if not isinstance(qrow, dict):
+                            continue
+                        last_p = qrow.get("last_price")
+                        net_chg = qrow.get("net_change")
+                        ohlc = qrow.get("ohlc") if isinstance(qrow.get("ohlc"), dict) else {}
+                        prev_close = ohlc.get("close")
+                        token = qrow.get("instrument_token") or _k
+                        if last_p is None:
+                            continue
+                        last_f = float(last_p)
+                        pct: float | None = None
+                        if net_chg is not None and last_f > 0:
+                            net_f = float(net_chg)
+                            base_p = last_f - net_f
+                            if base_p > 0:
+                                pct = (net_f / base_p) * 100.0
+                        elif prev_close is not None:
+                            prev_f = float(prev_close)
+                            if prev_f > 0:
+                                pct = ((last_f - prev_f) / prev_f) * 100.0
+                        if pct is not None:
+                            sign = "+" if pct > 0 else ""
+                            direction = "up" if pct > 0 else ("down" if pct < 0 else "flat")
+                            label = f"{sign}{pct:.2f}%"
+                            raw_deltas[str(token)] = (label, direction)
+                            if qrow.get("symbol"):
+                                raw_deltas[str(qrow["symbol"])] = (label, direction)
+                except Exception:  # noqa: BLE001
+                    continue
+
             for obs in res.observations:
                 if obs.kind != "quote" or obs.value is None:
                     continue
+                target_inst = by_id.get(obs.instrument_id)
+                upstox_key = target_inst.provider_keys.get("upstox") if target_inst else None
+                sym_key = target_inst.symbol if target_inst else None
+                delta = (
+                    raw_deltas.get(upstox_key or "")
+                    or raw_deltas.get(sym_key or "")
+                    or ("—", "flat")
+                )
                 entry = {
                     "latest_price_inr": str(obs.value),
                     "status": obs.status.value,
                     "quote_status": "current" if obs.status.value == "ok" else obs.status.value,
                     "observed_at": obs.observed_at.isoformat(),
-                    "change_label": "—",
-                    "change_dir": "flat",
+                    "change_label": delta[0],
+                    "change_dir": delta[1],
                     "evidence_id": obs.evidence.evidence_id if obs.evidence else None,
                     "evidence_ref": obs.evidence.model_dump(mode="json") if obs.evidence else None,
                     "source_id": obs.evidence.source_id if obs.evidence else "upstox",
@@ -537,3 +638,229 @@ def match_instruments_for_text(query_text: str, limit: int = 8) -> list:
             if len(matched) >= limit:
                 break
     return matched
+
+
+# ---------------------------------------------------------------------------
+# Public NSE/BSE market data fallback (used when Postgres / Upstox OAuth is
+# not configured yet, so Indian stocks & charts work out-of-the-box locally).
+# ---------------------------------------------------------------------------
+
+PUBLIC_INDIAN_UNIVERSE: tuple[dict[str, str], ...] = (
+    {"instrument_id": "eq:NSE:INE002A01018", "symbol": "RELIANCE", "yahoo": "RELIANCE.NS", "name": "Reliance Industries", "asset_type": "equity", "sector": "Energy & Petrochemicals"},
+    {"instrument_id": "eq:NSE:INE467B01029", "symbol": "TCS", "yahoo": "TCS.NS", "name": "Tata Consultancy Services", "asset_type": "equity", "sector": "IT Services"},
+    {"instrument_id": "eq:NSE:INE040A01034", "symbol": "HDFCBANK", "yahoo": "HDFCBANK.NS", "name": "HDFC Bank", "asset_type": "equity", "sector": "Private Banking"},
+    {"instrument_id": "eq:NSE:INE009A01021", "symbol": "INFY", "yahoo": "INFY.NS", "name": "Infosys", "asset_type": "equity", "sector": "IT Services"},
+    {"instrument_id": "eq:NSE:INE090A01021", "symbol": "ICICIBANK", "yahoo": "ICICIBANK.NS", "name": "ICICI Bank", "asset_type": "equity", "sector": "Private Banking"},
+    {"instrument_id": "eq:NSE:INE062A01020", "symbol": "SBIN", "yahoo": "SBIN.NS", "name": "State Bank of India", "asset_type": "equity", "sector": "Public Banking"},
+    {"instrument_id": "eq:NSE:INE397D01024", "symbol": "BHARTIARTL", "yahoo": "BHARTIARTL.NS", "name": "Bharti Airtel", "asset_type": "equity", "sector": "Telecom"},
+    {"instrument_id": "eq:NSE:INE154A01025", "symbol": "ITC", "yahoo": "ITC.NS", "name": "ITC Limited", "asset_type": "equity", "sector": "FMCG"},
+    {"instrument_id": "eq:NSE:INE018A01030", "symbol": "LT", "yahoo": "LT.NS", "name": "Larsen & Toubro", "asset_type": "equity", "sector": "Infrastructure & Engineering"},
+    {"instrument_id": "eq:NSE:INE238A01034", "symbol": "AXISBANK", "yahoo": "AXISBANK.NS", "name": "Axis Bank", "asset_type": "equity", "sector": "Private Banking"},
+    {"instrument_id": "eq:NSE:INE237A01028", "symbol": "KOTAKBANK", "yahoo": "KOTAKBANK.NS", "name": "Kotak Mahindra Bank", "asset_type": "equity", "sector": "Private Banking"},
+    {"instrument_id": "eq:NSE:INE030A01027", "symbol": "HINDUNILVR", "yahoo": "HINDUNILVR.NS", "name": "Hindustan Unilever", "asset_type": "equity", "sector": "FMCG"},
+    {"instrument_id": "eq:NSE:INE296A01024", "symbol": "BAJFINANCE", "yahoo": "BAJFINANCE.NS", "name": "Bajaj Finance", "asset_type": "equity", "sector": "NBFC & Financial Services"},
+    {"instrument_id": "eq:NSE:INE044A01036", "symbol": "SUNPHARMA", "yahoo": "SUNPHARMA.NS", "name": "Sun Pharma", "asset_type": "equity", "sector": "Pharmaceuticals"},
+    {"instrument_id": "eq:NSE:INE280A01028", "symbol": "TITAN", "yahoo": "TITAN.NS", "name": "Titan Company", "asset_type": "equity", "sector": "Consumer Discretionary"},
+    {"instrument_id": "eq:NSE:INE585B01010", "symbol": "MARUTI", "yahoo": "MARUTI.NS", "name": "Maruti Suzuki India", "asset_type": "equity", "sector": "Automobiles"},
+    {"instrument_id": "eq:NSE:INE752E01010", "symbol": "POWERGRID", "yahoo": "POWERGRID.NS", "name": "Power Grid Corp", "asset_type": "equity", "sector": "Utilities & Power"},
+    {"instrument_id": "eq:NSE:INE021A01026", "symbol": "ASIANPAINT", "yahoo": "ASIANPAINT.NS", "name": "Asian Paints", "asset_type": "equity", "sector": "Materials & Paints"},
+    {"instrument_id": "eq:NSE:INE155A01022", "symbol": "TATAMOTORS", "yahoo": "TATAMOTORS.NS", "name": "Tata Motors", "asset_type": "equity", "sector": "Automobiles"},
+    {"instrument_id": "eq:NSE:INE081A01020", "symbol": "TATASTEEL", "yahoo": "TATASTEEL.NS", "name": "Tata Steel", "asset_type": "equity", "sector": "Metals & Mining"},
+    {"instrument_id": "eq:NSE:INE075A01022", "symbol": "WIPRO", "yahoo": "WIPRO.NS", "name": "Wipro", "asset_type": "equity", "sector": "IT Services"},
+    {"instrument_id": "eq:NSE:INE860A01027", "symbol": "HCLTECH", "yahoo": "HCLTECH.NS", "name": "HCL Technologies", "asset_type": "equity", "sector": "IT Services"},
+    {"instrument_id": "etf:NSE:INF204KB14I2", "symbol": "NIFTYBEES", "yahoo": "NIFTYBEES.NS", "name": "Nippon India ETF Nifty 50 BeES", "asset_type": "etf", "sector": "Index ETF"},
+    {"instrument_id": "cetf:NSE:INF204KB17I5", "symbol": "GOLDBEES", "yahoo": "GOLDBEES.NS", "name": "Nippon India ETF Gold BeES", "asset_type": "commodity_etf", "sector": "Gold ETF"},
+)
+
+_PUBLIC_QUOTE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_PUBLIC_SERIES_CACHE: dict[str, tuple[float, AssetSeries]] = {}
+_PUBLIC_SERIES_TTL_SECONDS = 180.0
+_YAHOO_CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart"
+_PUBLIC_HEADERS = {"User-Agent": "RupeeLens/1.0 (+http://127.0.0.1:3000)"}
+
+
+def _fetch_public_quote(item: dict[str, str]) -> dict[str, Any]:
+    iid = item["instrument_id"]
+    now_mono = time.monotonic()
+    cached = _PUBLIC_QUOTE_CACHE.get(iid)
+    if cached is not None and (now_mono - cached[0]) < _QUOTE_TTL_SECONDS:
+        return cached[1]
+
+    import httpx
+
+    url = f"{_YAHOO_CHART_BASE}/{item['yahoo']}?range=5d&interval=1d"
+    try:
+        with httpx.Client(timeout=4.0, headers=_PUBLIC_HEADERS) as client:
+            resp = client.get(url)
+            resp.raise_for_status()
+            payload = resp.json()
+        result = ((payload.get("chart") or {}).get("result") or [None])[0]
+        if not isinstance(result, dict):
+            return {}
+        meta = result.get("meta") or {}
+        price = meta.get("regularMarketPrice")
+        prev_close = meta.get("chartPreviousClose") or meta.get("previousClose")
+        if not isinstance(price, (int, float)) or price <= 0:
+            return {}
+        change_label = "—"
+        change_dir = "flat"
+        if isinstance(prev_close, (int, float)) and prev_close > 0:
+            pct = ((float(price) - float(prev_close)) / float(prev_close)) * 100.0
+            sign = "+" if pct > 0 else ""
+            change_label = f"{sign}{pct:.2f}%"
+            change_dir = "up" if pct > 0 else ("down" if pct < 0 else "flat")
+        entry = {
+            "latest_price_inr": f"{float(price):.2f}",
+            "status": "ok",
+            "quote_status": "current",
+            "observed_at": datetime.now(UTC).isoformat(),
+            "change_label": change_label,
+            "change_dir": change_dir,
+            "source_id": "yahoo_finance",
+        }
+        _PUBLIC_QUOTE_CACHE[iid] = (now_mono, entry)
+        return entry
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def public_list_instruments(
+    *,
+    q: str = "",
+    exchange: str = "all",
+    asset_type: str = "all",
+    page: int = 1,
+    page_size: int = 50,
+    with_quotes: bool = False,
+    paginate: bool = False,
+) -> dict[str, Any] | list[dict[str, Any]]:
+    """Serve major NSE equities/ETFs with live Yahoo Finance quotes when Postgres/Upstox isn't active."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    ql = q.strip().lower()
+    filtered = [
+        item
+        for item in PUBLIC_INDIAN_UNIVERSE
+        if (asset_type == "all" or item["asset_type"] == asset_type)
+        and (exchange == "all" or f":{exchange.upper()}:" in item["instrument_id"])
+        and (
+            not ql
+            or ql in item["instrument_id"].lower()
+            or ql in item["name"].lower()
+            or ql in item["symbol"].lower()
+            or ql in item["sector"].lower()
+        )
+    ]
+
+    total = len(filtered)
+    safe_page = max(1, page)
+    safe_size = max(1, min(100, page_size))
+    page_items = filtered[(safe_page - 1) * safe_size : safe_page * safe_size] if paginate else filtered
+
+    quotes: dict[str, dict[str, Any]] = {}
+    if with_quotes and page_items:
+        with ThreadPoolExecutor(max_workers=min(8, len(page_items))) as pool:
+            for item, qinfo in zip(page_items, pool.map(_fetch_public_quote, page_items), strict=False):
+                if qinfo:
+                    quotes[item["instrument_id"]] = qinfo
+
+    now_iso = datetime.now(UTC).isoformat()
+    out = []
+    for item in page_items:
+        qinfo = quotes.get(item["instrument_id"], {})
+        out.append(
+            {
+                "instrument_id": item["instrument_id"],
+                "symbol": item["symbol"],
+                "name": item["name"],
+                "asset_type": item["asset_type"],
+                "sector": item["sector"],
+                "exchange": "NSE",
+                "currency": "INR",
+                "active": True,
+                "latest_price_inr": qinfo.get("latest_price_inr"),
+                "status": qinfo.get("status", "missing"),
+                "quote_status": qinfo.get("quote_status", "missing"),
+                "change_label": qinfo.get("change_label", "—"),
+                "change_dir": qinfo.get("change_dir", "flat"),
+                "as_of": qinfo.get("observed_at", now_iso),
+                "source_id": qinfo.get("source_id", "yahoo_finance"),
+                "synthetic": False,
+            }
+        )
+
+    if paginate:
+        return {
+            "items": out,
+            "total": total,
+            "page": safe_page,
+            "page_size": safe_size,
+            "total_pages": max(1, (total + safe_size - 1) // safe_size),
+        }
+    return out
+
+
+def public_asset_series(asset_id: str) -> AssetSeries | None:
+    """Fetch 1Y daily OHLCV candles from Yahoo Finance for an NSE instrument."""
+    from decimal import Decimal
+
+    import httpx
+
+    now_mono = time.monotonic()
+    cached = _PUBLIC_SERIES_CACHE.get(asset_id)
+    if cached is not None and (now_mono - cached[0]) < _PUBLIC_SERIES_TTL_SECONDS:
+        return cached[1]
+
+    item = next((i for i in PUBLIC_INDIAN_UNIVERSE if i["instrument_id"] == asset_id), None)
+    if item is None:
+        return None
+
+    url = f"{_YAHOO_CHART_BASE}/{item['yahoo']}?range=1y&interval=1d"
+    try:
+        with httpx.Client(timeout=6.0, headers=_PUBLIC_HEADERS) as client:
+            resp = client.get(url)
+            resp.raise_for_status()
+            payload = resp.json()
+        result = ((payload.get("chart") or {}).get("result") or [None])[0]
+        if not isinstance(result, dict):
+            return None
+        timestamps = result.get("timestamp") or []
+        quote = ((result.get("indicators") or {}).get("quote") or [{}])[0]
+        opens = quote.get("open") or []
+        highs = quote.get("high") or []
+        lows = quote.get("low") or []
+        closes = quote.get("close") or []
+        volumes = quote.get("volume") or []
+
+        candles: list[Candle] = []
+        for idx, ts in enumerate(timestamps):
+            o = opens[idx] if idx < len(opens) else None
+            h = highs[idx] if idx < len(highs) else None
+            l = lows[idx] if idx < len(lows) else None
+            c = closes[idx] if idx < len(closes) else None
+            v = volumes[idx] if idx < len(volumes) else None
+            if None in (ts, o, h, l, c):
+                continue
+            candles.append(
+                Candle(
+                    timestamp=datetime.fromtimestamp(int(ts), tz=UTC),
+                    open=Decimal(f"{float(o):.2f}"),
+                    high=Decimal(f"{float(h):.2f}"),
+                    low=Decimal(f"{float(l):.2f}"),
+                    close=Decimal(f"{float(c):.2f}"),
+                    volume=int(v) if isinstance(v, (int, float)) else 0,
+                )
+            )
+        if not candles:
+            return None
+        series = AssetSeries(
+            instrument_id=asset_id,
+            as_of=datetime.now(UTC),
+            series_type="candles",
+            candles=candles,
+            synthetic=False,
+        )
+        _PUBLIC_SERIES_CACHE[asset_id] = (now_mono, series)
+        return series
+    except Exception:  # noqa: BLE001
+        return None

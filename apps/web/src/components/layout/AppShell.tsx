@@ -5,24 +5,30 @@ import * as m from "motion/react-m";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MarketTickerBar } from "@/components/layout/MarketTickerBar";
 import { NotificationBell } from "@/components/layout/NotificationBell";
-import { OUTVIS_BRAND, OutvisIcon, OutvisWordmark } from "@/components/brand/OutvisLogo";
-import { Badge } from "@/components/ui/Badge";
+import { OUTVIS_BRAND, OutvisWordmark } from "@/components/brand/OutvisLogo";
 import {
   IconBell,
+  IconBrain,
   IconBriefcase,
+  IconChart,
   IconChevronDown,
   IconCompass,
+  IconFileText,
   IconGrid,
   IconHistory,
   IconHome,
+  IconLayers,
   IconMenu,
   IconMessage,
   IconPlus,
   IconRefresh,
   IconSearch,
   IconSettings,
+  IconSliders,
   IconSparkles,
+  IconTrendingUp,
   IconX,
 } from "@/components/ui/Icons";
 import { formatTimestamp } from "@/lib/format";
@@ -48,13 +54,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [navLayout, setNavLayout] = useState<NavLayout>("horizontal");
   const [navOpen, setNavOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [autoMinimizeSidebar, setAutoMinimizeSidebar] = useState(true);
   const toggleBtnRef = useRef<HTMLButtonElement>(null);
-  const moreRef = useRef<HTMLDivElement>(null);
+  const navMenuRef = useRef<HTMLDivElement>(null);
+  const menuHoverTimerRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const collapseTimerRef = useRef<number | null>(null);
   const { mode, connectionState, health, sessions, sessionsLoading, connectionError, refreshSessions, setPreferredMode } = useWorkspace();
@@ -94,14 +101,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [closeNav, navOpen]);
 
   useEffect(() => {
-    if (!moreOpen) return;
+    if (!openMenu) return;
     const onMouseDown = (e: MouseEvent) => {
-      if (moreRef.current && !moreRef.current.contains(e.target as Node)) {
-        setMoreOpen(false);
+      if (navMenuRef.current && !navMenuRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMoreOpen(false);
+      if (e.key === "Escape") setOpenMenu(null);
     };
     window.addEventListener("mousedown", onMouseDown);
     window.addEventListener("keydown", onKey);
@@ -109,7 +116,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener("mousedown", onMouseDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [moreOpen]);
+  }, [openMenu]);
+
+  const handleMenuEnter = useCallback((key: string) => {
+    if (menuHoverTimerRef.current !== null) {
+      window.clearTimeout(menuHoverTimerRef.current);
+      menuHoverTimerRef.current = null;
+    }
+    setOpenMenu(key);
+  }, []);
+
+  const handleMenuLeave = useCallback(() => {
+    if (menuHoverTimerRef.current !== null) {
+      window.clearTimeout(menuHoverTimerRef.current);
+    }
+    menuHoverTimerRef.current = window.setTimeout(() => {
+      menuHoverTimerRef.current = null;
+      setOpenMenu(null);
+    }, 130);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -249,32 +274,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setCollapsedState(false);
   };
 
-  const badgeLabel =
-    connectionState === "checking"
-      ? "Checking connection…"
-      : connectionState === "unavailable"
-        ? "Backend Unavailable"
-        : connectionState === "auth_required"
-          ? `Upstox (${health?.upstox_status ?? "auth required"})`
-          : connectionState === "connected_live"
-            ? `Connected · ${isUpstox ? "Upstox" : (health?.data_provider ?? "local")}`
-            : connectionState === "connected_fixture"
-              ? "Fixture API · Synthetic"
-              : "Demo · Synthetic Data";
-
-  const badgeTone =
-    connectionState === "checking"
-      ? "neutral"
-      : connectionState === "unavailable"
-        ? "negative"
-        : connectionState === "auth_required"
-          ? "warning"
-          : connectionState === "connected_live"
-            ? "positive"
-            : connectionState === "connected_fixture"
-              ? "info"
-              : "warning";
-
   const statusDotColor =
     connectionState === "checking"
       ? "var(--text-muted)"
@@ -287,7 +286,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             : connectionState === "connected_fixture"
               ? "var(--text-secondary)"
               : "var(--accent)";
-  const isChatRoute = pathname.startsWith("/sessions/") && !pathname.includes("/runs/");
+  const isChatRoute =
+    pathname.startsWith("/research") ||
+    (pathname.startsWith("/sessions/") && !pathname.includes("/runs/"));
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredNav = quickNavItems.filter(
@@ -330,16 +331,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         onMouseLeave={!isHorizontal ? handleSidebarMouseLeave : undefined}
       >
         <div className="row-between" style={{ paddingRight: 2 }}>
-          <Link href="/workspace" onClick={closeNav} className="brand" aria-label={`${OUTVIS_BRAND.name} — ${OUTVIS_BRAND.tagline}`}>
-            <div className="monogram-brand" style={{ width: 34, height: 34 }} aria-hidden="true">
-              <OutvisIcon size={20} />
-            </div>
-            <div>
-              <div className="brand-title">
-                <OutvisWordmark height={18} />
-              </div>
-              <div className="brand-sub">{OUTVIS_BRAND.tagline}</div>
-            </div>
+          <Link href="/workspace" onClick={closeNav} className="brand" aria-label={OUTVIS_BRAND.name}>
+            <OutvisWordmark height={22} className="topnav-brand-wordmark" />
           </Link>
           <button
             type="button"
@@ -636,27 +629,116 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   ) : null;
 
   if (isHorizontal) {
-    const stripShortcuts =
-      mode === "demo"
-        ? [
-            { label: "EQ-A", tag: "Equity", href: "/assets/EQ-A" },
-            { label: "EQ-D", tag: "Equity", href: "/assets/EQ-D" },
-            { label: "ETF-A", tag: "ETF", href: "/assets/ETF-A" },
-            { label: "MF-A", tag: "Mutual Fund", href: "/assets/MF-A" },
-            { label: "GOLD-A", tag: "Commodity", href: "/assets/GOLD-A" },
-          ]
-        : isUpstox
-          ? [
-              { label: "RELIANCE", tag: "NSE EQ", href: "/assets/eq%3ANSE%3AINE002A01018" },
-              { label: "HDFCBANK", tag: "NSE EQ", href: "/assets/eq%3ANSE%3AINE040A01034" },
-              { label: "TCS", tag: "NSE EQ", href: "/assets/eq%3ANSE%3AINE467B01029" },
-              { label: "INFY", tag: "NSE EQ", href: "/assets/eq%3ANSE%3AINE009A01021" },
-            ]
-          : [
-              { label: "EQ-A", tag: "Equity", href: "/assets/EQ-A" },
-              { label: "ETF-A", tag: "ETF", href: "/assets/ETF-A" },
-              { label: "GOLD-A", tag: "Commodity", href: "/assets/GOLD-A" },
-            ];
+    const hoverMenus = [
+      {
+        key: "research",
+        label: "AI Research",
+        href: "/research",
+        active: pathname.startsWith("/research") || pathname.startsWith("/sessions/"),
+        icon: <IconSparkles size={14} />,
+        items: [
+          {
+            title: "AI Research Studio",
+            desc: "Full-screen Gemini-style chat, thinking trace & PDF upload",
+            href: "/research",
+            icon: <IconBrain size={15} />,
+          },
+          {
+            title: "Deep Multi-Stock Scan",
+            desc: "Screen NSE/BSE stocks & compute INR whole-share allocation",
+            href: "/research?mode=scan",
+            icon: <IconSliders size={15} />,
+          },
+          {
+            title: "Session History",
+            desc: "Resume previous chats, background runs & reports",
+            href: "/history",
+            icon: <IconHistory size={15} />,
+          },
+        ],
+      },
+      {
+        key: "overview",
+        label: "Overview",
+        href: "/workspace",
+        active: pathname === "/workspace",
+        icon: null,
+        items: [
+          {
+            title: "Market Pulse",
+            desc: "Live NSE/BSE movers, gainers, losers & market breadth",
+            href: "/workspace",
+            icon: <IconTrendingUp size={15} />,
+          },
+          {
+            title: "Cash Equities",
+            desc: "Filter Indian stocks by exchange & affordability",
+            href: "/workspace?tab=equity",
+            icon: <IconGrid size={15} />,
+          },
+          {
+            title: "ETFs & Mutual Funds",
+            desc: "Index ETFs, Gold ETFs & AMFI direct plan NAVs",
+            href: "/workspace?tab=etf",
+            icon: <IconLayers size={15} />,
+          },
+          {
+            title: "Alerts & Market News",
+            desc: "Price moves, AI research briefs & feed updates",
+            href: "/notifications",
+            icon: <IconBell size={15} />,
+          },
+        ],
+      },
+      {
+        key: "explorer",
+        label: "Explorer",
+        href: explorerHref,
+        active: pathname.startsWith("/assets"),
+        icon: null,
+        items: [
+          {
+            title: "Interactive Price Charts",
+            desc: "Candlesticks, volume & historical performance",
+            href: explorerHref,
+            icon: <IconChart size={15} />,
+          },
+          {
+            title: "Gold & Commodity ETFs",
+            desc: "Track commodity ETFs and spot benchmarks",
+            href: mode === "demo" ? "/assets/GOLD-A" : explorerHref,
+            icon: <IconCompass size={15} />,
+          },
+          {
+            title: "Evidence & Fundamentals",
+            desc: "Inspect citations, freshness & eligibility status",
+            href: explorerHref,
+            icon: <IconFileText size={15} />,
+          },
+        ],
+      },
+      {
+        key: "portfolio",
+        label: "Portfolio",
+        href: "/portfolio",
+        active: pathname.startsWith("/portfolio"),
+        icon: null,
+        items: [
+          {
+            title: "Holdings & P&L Ledger",
+            desc: "Track realized & unrealized INR performance",
+            href: "/portfolio",
+            icon: <IconBriefcase size={15} />,
+          },
+          {
+            title: "Record External Fill",
+            desc: "Log actual broker executions, price & fees",
+            href: "/portfolio#record-fill",
+            icon: <IconPlus size={15} />,
+          },
+        ],
+      },
+    ];
 
     return (
       <div className="app-shell-horizontal">
@@ -664,36 +746,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           Skip to main content
         </a>
 
-        <nav className="market-strip" aria-label="Workspace quick bar">
-          <div className="market-strip-inner">
-            <div className="market-strip-items">
-              {stripShortcuts.map((item) => (
-                <Link key={item.label} href={item.href} className="market-strip-item">
-                  <strong>{item.label}</strong>
-                  <span className="market-strip-pill">{item.tag}</span>
-                </Link>
-              ))}
-            </div>
-            <div className="market-strip-items" style={{ gap: 12 }}>
-              <span className="muted">
-                {connectionState === "connected_live"
-                  ? isUpstox
-                    ? "Upstox Read-Only Feed"
-                    : "Local Research Engine"
-                  : connectionState === "connected_fixture"
-                    ? "Synthetic Fixture API"
-                    : connectionState === "auth_required"
-                      ? "Upstox Auth Required"
-                      : "Demo · Synthetic"}
-              </span>
-              <span className="muted">·</span>
-              <span className="muted">No Brokerage Orders</span>
-            </div>
-          </div>
-        </nav>
-
         <header className="topnav">
-          <div className="topnav-inner">
+          <div className="topnav-inner" ref={navMenuRef}>
             <div className="topnav-left">
               <button
                 ref={toggleBtnRef}
@@ -706,78 +760,93 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <IconMenu size={16} />
               </button>
 
-              <Link href="/workspace" className="topnav-brand" aria-label={`${OUTVIS_BRAND.name} — ${OUTVIS_BRAND.tagline}`}>
-                <div className="monogram-brand" style={{ width: 30, height: 30 }} aria-hidden="true">
-                  <OutvisIcon size={17} />
-                </div>
-                <div className="topnav-brand-lockup">
-                  <OutvisWordmark height={18} className="topnav-brand-wordmark" />
-                  <span className="topnav-brand-tagline">{OUTVIS_BRAND.tagline}</span>
-                </div>
+              <Link href="/workspace" className="topnav-brand" aria-label={OUTVIS_BRAND.name}>
+                <OutvisWordmark height={22} className="topnav-brand-wordmark" />
               </Link>
 
-              <button
-                type="button"
-                className="topnav-search-pill"
-                onClick={() => setSearchOpen(true)}
-                aria-label="Search workspace and symbols (Ctrl+K)"
-              >
-                <IconSearch size={14} />
-                <span>Search</span>
-                <span className="topnav-search-kbd">(Ctrl+K)</span>
-              </button>
-
               <nav className="topnav-links" aria-label="Primary">
-                <Link
-                  href="/research"
-                  className={`topnav-link ${pathname.startsWith("/research") ? "active" : ""}`}
-                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-                >
-                  <IconSparkles size={14} />
-                  <span>AI Research</span>
-                </Link>
-                <Link
-                  href="/workspace"
-                  className={`topnav-link ${pathname === "/workspace" ? "active" : ""}`}
-                >
-                  Overview
-                </Link>
-                <Link
-                  href={explorerHref}
-                  className={`topnav-link ${pathname.startsWith("/assets") ? "active" : ""}`}
-                >
-                  Explorer
-                </Link>
-                <Link
-                  href="/portfolio"
-                  className={`topnav-link ${pathname.startsWith("/portfolio") ? "active" : ""}`}
-                >
-                  Portfolio
-                </Link>
+                {hoverMenus.map((menu) => {
+                  const isOpen = openMenu === menu.key;
+                  return (
+                    <div
+                      key={menu.key}
+                      role="none"
+                      className="topnav-dropdown-wrap"
+                      onMouseEnter={() => handleMenuEnter(menu.key)}
+                      onMouseLeave={handleMenuLeave}
+                    >
+                      <Link
+                        href={menu.href}
+                        className={`topnav-link ${menu.active ? "active" : ""}`}
+                        onClick={() => setOpenMenu(null)}
+                      >
+                        {menu.icon}
+                        <span>{menu.label}</span>
+                        <IconChevronDown size={12} style={{ opacity: 0.65 }} />
+                      </Link>
 
-                <div className="topnav-dropdown-wrap" ref={moreRef}>
+                      {isOpen && (
+                        <div
+                          className="topnav-dropdown topnav-mega-menu"
+                          role="menu"
+                          onMouseEnter={() => handleMenuEnter(menu.key)}
+                          onMouseLeave={handleMenuLeave}
+                        >
+                          <div className="topnav-dropdown-section">{menu.label}</div>
+                          {menu.items.map((item) => (
+                            <Link
+                              key={item.title}
+                              href={item.href}
+                              role="menuitem"
+                              className="topnav-dropdown-item"
+                              onClick={() => setOpenMenu(null)}
+                            >
+                              <div className="topnav-dropdown-icon">{item.icon}</div>
+                              <div>
+                                <div className="topnav-dropdown-title">{item.title}</div>
+                                <div className="topnav-dropdown-desc">{item.desc}</div>
+                              </div>
+                            </Link>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                <div
+                  role="none"
+                  className="topnav-dropdown-wrap"
+                  onMouseEnter={() => handleMenuEnter("more")}
+                  onMouseLeave={handleMenuLeave}
+                >
                   <button
                     type="button"
                     className={`topnav-link ${
-                      moreOpen || pathname.startsWith("/history") || pathname.startsWith("/settings")
+                      openMenu === "more" || pathname.startsWith("/history") || pathname.startsWith("/settings")
                         ? "active"
                         : ""
                     }`}
-                    aria-expanded={moreOpen}
+                    aria-expanded={openMenu === "more"}
                     aria-haspopup="menu"
-                    onClick={() => setMoreOpen((v) => !v)}
+                    onClick={() => setOpenMenu((v) => (v === "more" ? null : "more"))}
                   >
                     <span>More</span>
-                    <IconChevronDown size={14} />
+                    <IconChevronDown size={12} />
                   </button>
 
-                  {moreOpen && (
-                    <div className="topnav-dropdown" role="menu">
+                  {openMenu === "more" && (
+                    <div
+                      className="topnav-dropdown"
+                      role="menu"
+                      onMouseEnter={() => handleMenuEnter("more")}
+                      onMouseLeave={handleMenuLeave}
+                    >
                       <Link
                         href="/notifications"
                         role="menuitem"
                         className={`topnav-dropdown-item ${pathname.startsWith("/notifications") ? "active" : ""}`}
-                        onClick={() => setMoreOpen(false)}
+                        onClick={() => setOpenMenu(null)}
                       >
                         <div className="topnav-dropdown-icon">
                           <IconBell size={15} />
@@ -792,7 +861,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         href="/history"
                         role="menuitem"
                         className={`topnav-dropdown-item ${pathname.startsWith("/history") ? "active" : ""}`}
-                        onClick={() => setMoreOpen(false)}
+                        onClick={() => setOpenMenu(null)}
                       >
                         <div className="topnav-dropdown-icon">
                           <IconHistory size={15} />
@@ -807,7 +876,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         href="/settings"
                         role="menuitem"
                         className={`topnav-dropdown-item ${pathname.startsWith("/settings") ? "active" : ""}`}
-                        onClick={() => setMoreOpen(false)}
+                        onClick={() => setOpenMenu(null)}
                       >
                         <div className="topnav-dropdown-icon">
                           <IconSettings size={15} />
@@ -822,7 +891,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         href="/"
                         role="menuitem"
                         className="topnav-dropdown-item"
-                        onClick={() => setMoreOpen(false)}
+                        onClick={() => setOpenMenu(null)}
                       >
                         <div className="topnav-dropdown-icon">
                           <IconHome size={15} />
@@ -854,7 +923,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                               href={href}
                               role="menuitem"
                               className={`topnav-dropdown-item ${active ? "active" : ""}`}
-                              onClick={() => setMoreOpen(false)}
+                              onClick={() => setOpenMenu(null)}
                             >
                               <div className="topnav-dropdown-icon">
                                 <IconMessage size={14} />
@@ -874,9 +943,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="topnav-right">
-              <Link href="/settings" style={{ textDecoration: "none" }} className="topnav-desktop-only">
-                <Badge label={badgeLabel} tone={badgeTone} />
-              </Link>
+              <button
+                type="button"
+                className="topnav-search-pill"
+                onClick={() => setSearchOpen(true)}
+                aria-label="Search stocks, ETFs, or sessions (Ctrl+K)"
+              >
+                <IconSearch size={14} />
+                <span className="topnav-search-label">Search stocks, sessions…</span>
+                <kbd className="topnav-search-kbd">⌘K</kbd>
+              </button>
 
               <NotificationBell />
 
@@ -892,12 +968,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {!pathname.startsWith("/research") && (
                 <Link href="/research" className="btn btn-sm btn-primary topnav-desktop-only">
                   <IconPlus size={14} />
-                  <span>Research</span>
+                  <span>New Research</span>
                 </Link>
               )}
             </div>
           </div>
         </header>
+
+        <MarketTickerBar />
 
         {sidebarDrawer}
         {mainShellContent}
@@ -931,9 +1009,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span className="topbar-breadcrumb">{routeTitle(pathname)}</span>
           </div>
           <div className="topbar-actions">
-            <Link href="/settings" style={{ textDecoration: "none" }}>
-              <Badge label={badgeLabel} tone={badgeTone} />
-            </Link>
             <NotificationBell />
             {!pathname.startsWith("/research") && (
               <Link href="/research" className="btn btn-sm btn-primary">

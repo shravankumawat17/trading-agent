@@ -286,10 +286,8 @@ export function LandingStory() {
 
         <header className={`landing-nav ${scrolled ? "scrolled" : "over-hero"}`}>
           <div className="landing-nav-inner">
-            <Link href="/" className="landing-brand" aria-label={`${OUTVIS_BRAND.name} — ${OUTVIS_BRAND.tagline}`}>
+            <Link href="/" className="landing-brand" aria-label={OUTVIS_BRAND.name}>
               <OutvisWordmark height={24} className="landing-brand-wordmark" />
-              <span className="landing-brand-divider" aria-hidden="true" />
-              <span className="landing-brand-tagline">{OUTVIS_BRAND.tagline}</span>
             </Link>
 
             <nav className="landing-nav-links" aria-label="Landing navigation">
