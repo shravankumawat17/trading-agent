@@ -59,6 +59,58 @@ interface QueuedPrompt {
   createdAt: string;
 }
 
+function renderInline(text: string): React.ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    const k = `in-${idx}-${part.slice(0, 10)}`;
+    if (part.startsWith("**") && part.endsWith("**")) {
+      return <strong key={k}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("`") && part.endsWith("`")) {
+      return (
+        <code key={k} className="mono" style={{ fontSize: "0.9em", padding: "1px 5px", borderRadius: 4, background: "var(--bg-muted)" }}>
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return part;
+  });
+}
+
+function FormattedReply({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/);
+  return (
+    <div className="stack" style={{ gap: 6, lineHeight: 1.6 }}>
+      {lines.map((raw, idx) => {
+        const line = raw.trim();
+        const k = `ln-${idx}-${line.slice(0, 12)}`;
+        if (!line) return <div key={k} style={{ height: 4 }} />;
+        if (line.startsWith("### ") || line.startsWith("## ") || line.startsWith("# ")) {
+          const clean = line.replace(/^#{1,3}\s+/, "");
+          return (
+            <h4 key={k} style={{ fontSize: 14.5, fontWeight: 700, marginTop: 6, marginBottom: 2, color: "var(--text-primary)" }}>
+              {renderInline(clean)}
+            </h4>
+          );
+        }
+        if (line.startsWith("- ") || line.startsWith("* ")) {
+          return (
+            <div key={k} style={{ display: "flex", gap: 8, paddingLeft: 4 }}>
+              <span style={{ color: "var(--accent)", fontWeight: 700 }}>•</span>
+              <span>{renderInline(line.slice(2))}</span>
+            </div>
+          );
+        }
+        return (
+          <p key={k} style={{ margin: 0 }}>
+            {renderInline(line)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 function buildTraceForMessage(
   msg: DemoChatMessage,
   mode: string,
@@ -130,7 +182,7 @@ export default function SessionPage() {
   const [workerTasks, setWorkerTasks] = useState<WorkerTaskRow[]>([]);
   const [sessionTitle, setSessionTitle] = useState("Research Session");
 
-  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [openTraces, setOpenTraces] = useState<Record<string, boolean>>({});
 
@@ -142,6 +194,8 @@ export default function SessionPage() {
   const [activeReplayStep, setActiveReplayStep] = useState<number>(-1);
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [chatPending, setChatPending] = useState(false);
+  const autochatRanRef = useRef(false);
   const timersRef = useRef<number[]>([]);
   const queueRef = useRef<QueuedPrompt[]>([]);
   const runningRef = useRef(false);
@@ -150,7 +204,8 @@ export default function SessionPage() {
   const activeRun = runs[0] ?? null;
   const isLiveRunActive =
     mode === "live" && activeRun !== null && (activeRun.status === "QUEUED" || activeRun.status === "RUNNING");
-  const isEngineBusy = isLiveRunActive || activeReplayStep >= 0;
+  const hasSubagents = mode === "live" ? workerTasks.length > 0 : runs.length > 0;
+  const isEngineBusy = isLiveRunActive || activeReplayStep >= 0 || chatPending;
 
   useEffect(() => {
     queueRef.current = queuedPrompts;
@@ -217,21 +272,17 @@ export default function SessionPage() {
   }, [mode, sessionId, sessions]);
 
   useEffect(() => {
-    if (window.innerWidth <= 1024) setDrawerOpen(false);
-  }, []);
-
-  useEffect(() => {
     loadSession();
   }, [loadSession]);
 
-  // Poll in integrated mode so worker replies, tasks, and events stream into the UI automatically
+  // Poll in integrated mode ONLY when a multi-stage worker run is active
   useEffect(() => {
-    if (mode !== "live") return;
+    if (mode !== "live" || !isLiveRunActive) return;
     const timer = window.setInterval(() => {
       loadSession();
     }, 1500);
     return () => window.clearInterval(timer);
-  }, [mode, loadSession]);
+  }, [isLiveRunActive, mode, loadSession]);
 
   useEffect(() => {
     return () => {
@@ -305,6 +356,79 @@ export default function SessionPage() {
     }
   };
 
+  const sendDirectChat = useCallback(
+    async (promptText: string) => {
+      const optimisticId = `local-user-${Date.now()}`;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: optimisticId,
+          sessionId,
+          role: "user",
+          content: promptText,
+          createdAt: new Date().toISOString(),
+          synthetic: false,
+        },
+      ]);
+      setChatPending(true);
+      setSubmitting(true);
+      window.setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 60);
+
+      try {
+        const res = await fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: promptText, parent_run_id: activeRun?.id ?? null }),
+        });
+        if (!res.ok) {
+          let detail = `HTTP ${res.status}`;
+          try {
+            const errJson = (await res.json()) as { message?: string; detail?: string };
+            detail = errJson.message || errJson.detail || detail;
+          } catch {
+            // ignore
+          }
+          setStatusNote(`AI research request failed: ${detail}`);
+          return;
+        }
+        const data = (await res.json()) as {
+          provider?: string;
+          model?: string;
+          lookups?: Array<{ symbol?: string; price_inr?: string | number }>;
+        };
+        if (data.lookups && data.lookups.length > 0) {
+          const summary = data.lookups
+            .slice(0, 3)
+            .map((l) => `${l.symbol ?? "Stock"} ₹${l.price_inr ?? "—"}`)
+            .join(" · ");
+          setStatusNote(`Grounded with live Upstox quotes (${summary}) via ${data.model ?? data.provider ?? "AI"}.`);
+        } else {
+          setStatusNote(`Answered via ${data.model ?? data.provider ?? "AI"}.`);
+        }
+        await loadSession();
+      } catch (err) {
+        const parsed = parseApiError(err, 0);
+        setStatusNote(`${parsed.code}: ${parsed.message}`);
+      } finally {
+        setChatPending(false);
+        setSubmitting(false);
+        window.setTimeout(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), 80);
+      }
+    },
+    [activeRun?.id, loadSession, sessionId],
+  );
+
+  useEffect(() => {
+    if (mode !== "live" || autochatRanRef.current || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const autochat = params.get("autochat");
+    if (autochat?.trim()) {
+      autochatRanRef.current = true;
+      window.history.replaceState({}, "", window.location.pathname);
+      void sendDirectChat(autochat.trim());
+    }
+  }, [mode, sendDirectChat]);
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const content = composerText.trim();
@@ -328,32 +452,7 @@ export default function SessionPage() {
       return;
     }
 
-    setSubmitting(true);
-    try {
-      const client = createApiClient();
-      const res = await client.POST("/api/v1/sessions/{session_id}/messages", {
-        params: { path: { session_id: sessionId } },
-        body: { text: content, parent_run_id: activeRun?.id ?? null },
-      });
-      if (!res.data) {
-        const parsed = parseApiError(res.error, res.response.status);
-        setStatusNote(`${parsed.code}: ${parsed.message}`);
-        setComposerText(content);
-        return;
-      }
-      setStatusNote(
-        isLiveRunActive
-          ? "Question persisted and queued while the worker finishes the active run."
-          : "Question persisted to PostgreSQL and queued for the durable worker.",
-      );
-      loadSession();
-    } catch (err) {
-      const parsed = parseApiError(err, 0);
-      setStatusNote(`${parsed.code}: ${parsed.message}`);
-      setComposerText(content);
-    } finally {
-      setSubmitting(false);
-    }
+    await sendDirectChat(content);
   };
 
   const toggleTrace = (msgId: string) => {
@@ -419,9 +518,9 @@ export default function SessionPage() {
   ).length;
 
   return (
-    <div className={`chat-studio-shell ${drawerOpen ? "" : "drawer-closed"}`}>
-      {/* Collapsible Left Subagents & Research Activity Drawer */}
-      {drawerOpen && (
+    <div className={`chat-studio-shell ${drawerOpen && hasSubagents ? "" : "drawer-closed"}`}>
+      {/* Collapsible Left Subagents & Research Activity Drawer — only rendered when multi-stage worker tasks exist */}
+      {drawerOpen && hasSubagents && (
         <aside className="subagents-drawer" aria-label="Subagents and research tasks">
           <div className="subagents-drawer-header">
             <div className="row" style={{ gap: 8 }}>
@@ -520,16 +619,18 @@ export default function SessionPage() {
       <div className="chat-main-pane">
         <div className="chat-pane-header">
           <div className="row" style={{ gap: 10, minWidth: 0 }}>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setDrawerOpen((v) => !v)}
-              aria-expanded={drawerOpen}
-              aria-label="Toggle subagents sidebar"
-            >
-              <IconPanelLeft size={14} />
-              <span>Subagents</span>
-            </button>
+            {hasSubagents && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setDrawerOpen((v) => !v)}
+                aria-expanded={drawerOpen}
+                aria-label="Toggle subagents sidebar"
+              >
+                <IconPanelLeft size={14} />
+                <span>Subagents</span>
+              </button>
+            )}
             <div style={{ minWidth: 0 }}>
               <h1 style={{ fontSize: 16, lineHeight: 1.2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {sessionTitle}
@@ -544,7 +645,7 @@ export default function SessionPage() {
             {isEngineBusy && (
               <span className="badge badge-warning">
                 <span className="pulse-dot" aria-hidden="true" />
-                <span>{mode === "live" ? activeRun?.stage ?? "Running" : "Replay running"}</span>
+                <span>{chatPending ? "Thinking (Live Upstox + AI)" : mode === "live" ? activeRun?.stage ?? "Running" : "Replay running"}</span>
               </span>
             )}
             <button
@@ -656,7 +757,7 @@ export default function SessionPage() {
                       )}
                     </div>
 
-                    <p>{m.content}</p>
+                    <FormattedReply text={m.content} />
 
                     <div className="chat-action-bar">
                       {m.runId && (
@@ -668,19 +769,23 @@ export default function SessionPage() {
                           <span>Open Run Report</span>
                         </Link>
                       )}
-                      {(m.evidenceIds ?? []).map((evId) => (
-                        <Link
-                          key={evId}
-                          href={
-                            m.runId
-                              ? `/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(m.runId)}#evidence`
-                              : "/assets/EQ-A"
-                          }
-                          className="citation-chip mono"
-                        >
-                          {evId}
-                        </Link>
-                      ))}
+                      {(m.evidenceIds ?? []).map((evId) => {
+                        const idMatch = evId.match(/\(([^)]+)\)$/);
+                        const targetAsset = idMatch ? idMatch[1] : evId.includes(":") ? evId : "EQ-A";
+                        return (
+                          <Link
+                            key={evId}
+                            href={
+                              m.runId
+                                ? `/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(m.runId)}#evidence`
+                                : `/assets/${encodeURIComponent(targetAsset)}`
+                            }
+                            className="citation-chip mono"
+                          >
+                            {evId}
+                          </Link>
+                        );
+                      })}
                       <button
                         type="button"
                         className="citation-chip"
@@ -707,7 +812,13 @@ export default function SessionPage() {
                 <div className="row" style={{ gap: 8 }}>
                   <strong style={{ fontSize: 13 }}>RupeeLens</strong>
                   <Badge
-                    label={mode === "live" ? `Worker · ${activeRun?.stage ?? "RUNNING"}` : "Synthetic replay running"}
+                    label={
+                      chatPending
+                        ? "Live Upstox + Nemotron"
+                        : mode === "live"
+                          ? `Worker · ${activeRun?.stage ?? "RUNNING"}`
+                          : "Synthetic replay running"
+                    }
                     tone="warning"
                   />
                 </div>
@@ -716,9 +827,11 @@ export default function SessionPage() {
                     <span className="row" style={{ gap: 8 }}>
                       <span className="pulse-dot" aria-hidden="true" />
                       <span>
-                        {mode === "live"
-                          ? "Executing durable worker stages — you can ask another question below right now."
-                          : "Stepping through synthetic fixture reasoning — type below to queue a follow-up."}
+                        {chatPending
+                          ? "Fetching live NSE/BSE quotes from Upstox and generating grounded AI analysis…"
+                          : mode === "live"
+                            ? "Executing durable worker stages — you can ask another question below right now."
+                            : "Stepping through synthetic fixture reasoning — type below to queue a follow-up."}
                       </span>
                     </span>
                   </div>

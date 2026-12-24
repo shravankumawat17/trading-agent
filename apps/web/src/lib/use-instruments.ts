@@ -1,28 +1,83 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { DEMO_INSTRUMENTS, type DemoInstrumentMeta } from "./demo-fixtures";
 import { useWorkspace } from "./workspace-context";
 
-/** Backend identities in integrated mode. Missing market/research fields stay unavailable. */
-export function useInstrumentsState() {
-  const { mode } = useWorkspace();
-  const [items, setItems] = useState<DemoInstrumentMeta[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+export type PaginatedInstrumentItem = DemoInstrumentMeta & { symbol?: string };
 
-  useEffect(() => {
+export interface PaginatedInstrumentsState {
+  items: PaginatedInstrumentItem[];
+  total: number;
+  page: number;
+  totalPages: number;
+  loading: boolean;
+  error: string | null;
+}
+
+/**
+ * Fetches paginated Indian stocks + live Upstox quotes in integrated mode,
+ * or returns synthetic fixtures in Demo mode.
+ */
+export function usePaginatedInstruments(options?: {
+  q?: string;
+  exchange?: string;
+  assetType?: string;
+  page?: number;
+  pageSize?: number;
+  withQuotes?: boolean;
+}): PaginatedInstrumentsState {
+  const { mode } = useWorkspace();
+  const q = options?.q ?? "";
+  const exchange = options?.exchange ?? "all";
+  const assetType = options?.assetType ?? "all";
+  const page = options?.page ?? 1;
+  const pageSize = options?.pageSize ?? 50;
+  const withQuotes = options?.withQuotes ?? true;
+
+  const [state, setState] = useState<PaginatedInstrumentsState>({
+    items: [],
+    total: 0,
+    page: 1,
+    totalPages: 1,
+    loading: true,
+    error: null,
+  });
+
+  const load = useCallback(() => {
+    if (mode === "checking") return () => {};
     if (mode === "demo") {
-      setItems(DEMO_INSTRUMENTS);
-      setLoading(false);
-      setError(null);
-      return;
+      const ql = q.trim().toLowerCase();
+      const filtered = DEMO_INSTRUMENTS.filter(
+        (i) =>
+          (assetType === "all" || i.asset_type === assetType) &&
+          (!ql || i.instrument_id.toLowerCase().includes(ql) || i.name.toLowerCase().includes(ql)),
+      );
+      setState({
+        items: filtered,
+        total: filtered.length,
+        page: 1,
+        totalPages: 1,
+        loading: false,
+        error: null,
+      });
+      return () => {};
     }
+
     let active = true;
-    setLoading(true);
-    setError(null);
-    setItems([]);
-    fetch("/api/v1/instruments", { cache: "no-store" })
+    setState((prev) => ({ ...prev, loading: true, error: null }));
+
+    const params = new URLSearchParams({
+      paginate: "1",
+      page: String(page),
+      page_size: String(pageSize),
+      with_quotes: withQuotes ? "1" : "0",
+      exchange,
+      asset_type: assetType,
+    });
+    if (q.trim()) params.set("q", q.trim());
+
+    fetch(`/api/v1/instruments?${params.toString()}`, { cache: "no-store" })
       .then(async (res) => {
         if (!res.ok) {
           let detail = `HTTP ${res.status}`;
@@ -30,45 +85,67 @@ export function useInstrumentsState() {
             const body = (await res.json()) as { message?: string };
             if (body?.message) detail = body.message;
           } catch {
-            // Keep HTTP status message
+            // Keep HTTP status
           }
           throw new Error(detail);
         }
-        const body = (await res.json()) as { items?: Array<Partial<DemoInstrumentMeta>> };
-        if (active) {
-          setItems(
-            (body.items ?? []).map((row) => ({
-              ...(row as DemoInstrumentMeta),
-              latest_price_inr: row.latest_price_inr ?? "",
-              sector: row.sector ?? "Sector unavailable",
-              change_label: row.change_label ?? "Change unavailable",
-              change_dir: row.change_dir ?? "flat",
-              metrics: row.metrics ?? [],
-              thesis: row.thesis ?? "Open a research report to inspect verified findings.",
-              risks: row.risks ?? [],
-              catalysts: row.catalysts ?? [],
-              invalidation: row.invalidation ?? "Not supplied",
-              unit_label: row.unit_label ?? "Unit",
-              lot_size: row.lot_size ?? "1",
-            })),
-          );
-        }
+        const body = (await res.json()) as {
+          items?: Array<Partial<DemoInstrumentMeta>>;
+          total?: number;
+          page?: number;
+          total_pages?: number;
+        };
+        if (!active) return;
+        const mapped = (body.items ?? []).map((row) => ({
+          ...(row as DemoInstrumentMeta),
+          latest_price_inr: row.latest_price_inr ?? "",
+          sector: row.sector ?? "NSE / BSE Cash",
+          change_label: row.change_label ?? "—",
+          change_dir: row.change_dir ?? "flat",
+          metrics: row.metrics ?? [],
+          thesis: row.thesis ?? "Ask AI or open chart to inspect historical performance.",
+          risks: row.risks ?? [],
+          catalysts: row.catalysts ?? [],
+          invalidation: row.invalidation ?? "Not supplied",
+          unit_label: row.unit_label ?? "Share",
+          lot_size: row.lot_size ?? "1",
+        }));
+        setState({
+          items: mapped,
+          total: body.total ?? mapped.length,
+          page: body.page ?? page,
+          totalPages: body.total_pages ?? 1,
+          loading: false,
+          error: null,
+        });
       })
       .catch((err) => {
-        if (active) {
-          setItems([]);
-          setError(err instanceof Error ? err.message : "Instrument catalog unavailable");
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+        if (!active) return;
+        setState({
+          items: [],
+          total: 0,
+          page: 1,
+          totalPages: 1,
+          loading: false,
+          error: err instanceof Error ? err.message : "Instrument catalog unavailable",
+        });
       });
+
     return () => {
       active = false;
     };
-  }, [mode]);
+  }, [assetType, exchange, mode, page, pageSize, q, withQuotes]);
 
-  return { items, loading, error };
+  useEffect(() => {
+    return load();
+  }, [load]);
+
+  return state;
+}
+
+/** Legacy helper returning the first page of instruments with quotes. */
+export function useInstrumentsState() {
+  return usePaginatedInstruments({ page: 1, pageSize: 50, withQuotes: true });
 }
 
 export function useInstruments() {

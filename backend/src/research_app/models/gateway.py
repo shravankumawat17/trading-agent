@@ -76,7 +76,7 @@ class NvidiaModelGateway:
                     "max_tokens": self._max_tokens,
                     "stream": False,
                     **(
-                        {"reasoning_effort": "medium", "chat_template_kwargs": {"force_nonempty_content": True}}
+                        {"reasoning_effort": "low", "chat_template_kwargs": {"force_nonempty_content": True}}
                         if self._model.startswith("nvidia/nemotron-")
                         else {}
                     ),
@@ -85,7 +85,13 @@ class NvidiaModelGateway:
             )
             response.raise_for_status()
             payload = response.json()
-            summary = payload["choices"][0]["message"]["content"]
+            msg = payload["choices"][0]["message"]
+            summary = msg.get("content")
+            if not isinstance(summary, str) or not summary.strip():
+                # Only fall back to reasoning_content if a reasoning model emitted content=None with valid reasoning
+                reasoning = msg.get("reasoning_content")
+                if isinstance(reasoning, str) and reasoning.strip() and msg.get("content") is None:
+                    summary = reasoning.strip()
             tokens = payload["usage"]["total_tokens"]
             if not isinstance(summary, str) or not summary.strip() or not isinstance(tokens, int) or tokens < 0:
                 raise ValueError("Invalid NVIDIA response")

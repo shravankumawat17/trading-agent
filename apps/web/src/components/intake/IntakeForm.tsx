@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createApiClient } from "@/api/client-wrapper/client";
 import { createIdempotencyKey, parseApiError } from "@/api/client-wrapper/errors";
 import type { AssetType, ResearchRequest } from "@/api/client-wrapper/types";
@@ -82,10 +82,21 @@ export function IntakeForm({
   const [instrumentIds, setInstrumentIds] = useState("");
   const [maxPositions, setMaxPositions] = useState("3");
   const [instructions, setInstructions] = useState("");
+  const [runDeepScan, setRunDeepScan] = useState(!studio);
   const [showAdvanced, setShowAdvanced] = useState(!studio);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isUpstoxLive = mode === "live" && health?.data_provider === "upstox";
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const p = params.get("prompt");
+    if (p) {
+      setInstructions(p);
+      setRunDeepScan(false);
+    }
+  }, []);
 
   const toggleAssetType = (type: AssetType) => {
     setAssetTypes((prev) =>
@@ -107,6 +118,45 @@ export function IntakeForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (studio && !runDeepScan && !existingSessionId && !parentRunId) {
+      const promptText = instructions.trim();
+      if (!promptText) {
+        setError("Enter a stock question or research prompt to ask AI.");
+        return;
+      }
+      setSubmitting(true);
+      try {
+        if (mode === "demo") {
+          const session = demoAdapter.createSession(promptText.slice(0, 60));
+          demoAdapter.postMessage(session.id, promptText);
+          await refreshSessions();
+          router.push(`/sessions/${encodeURIComponent(session.id)}`);
+          return;
+        }
+        const client = createApiClient();
+        const sRes = await client.POST("/api/v1/sessions", {
+          params: { header: { "Idempotency-Key": createIdempotencyKey("session") } },
+          body: { title: promptText.slice(0, 64) },
+        });
+        if (!sRes.data) {
+          const parsed = parseApiError(sRes.error, sRes.response.status);
+          setError(`${parsed.code}: ${parsed.message}`);
+          return;
+        }
+        await refreshSessions();
+        router.push(
+          `/sessions/${encodeURIComponent(sRes.data.id)}?autochat=${encodeURIComponent(promptText)}`,
+        );
+        return;
+      } catch (err) {
+        const parsed = parseApiError(err, 0);
+        setError(`${parsed.code}: ${parsed.message}`);
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
 
     const trimmedCapital = capital.trim();
     if (!/^\d+(\.\d{1,2})?$/.test(trimmedCapital) || Number(trimmedCapital) <= 0) {
@@ -200,19 +250,22 @@ export function IntakeForm({
             className="composer-prompt-area"
             value={instructions}
             onChange={(e) => setInstructions(e.target.value)}
-            placeholder="Describe what you want to research — e.g. Compare affordable Indian equities and gold ETFs for a 30-day INR 5,000 allocation with moderate risk…"
+            placeholder="Ask about any Indian stock or portfolio idea — e.g. Compare Reliance Industries vs TCS at current NSE prices, or ask how to split ₹25,000 across large-cap IT…"
           />
 
           <div className="composer-constraints-bar">
-            <div className="row" style={{ gap: 6 }}>
+            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
               <button
                 type="button"
-                className="filter-pill"
-                onClick={() => setShowAdvanced((v) => !v)}
+                className={`filter-pill ${runDeepScan ? "active" : ""}`}
+                onClick={() => {
+                  setRunDeepScan((v) => !v);
+                  setShowAdvanced((v) => !v);
+                }}
                 aria-expanded={showAdvanced}
               >
                 <IconSliders size={13} />
-                <span>{showAdvanced ? "Hide constraints" : "Constraints"}</span>
+                <span>{runDeepScan ? "Deep Multi-Stock Scan (Subagents ON)" : "Deep Multi-Stock Scan"}</span>
                 <IconChevronDown
                   size={13}
                   style={{
@@ -221,16 +274,21 @@ export function IntakeForm({
                   }}
                 />
               </button>
-              <span className="badge badge-neutral tabular">{formatInr(capital)}</span>
-              <span className="badge badge-neutral tabular">
-                {horizonValue} {horizonUnit.replace("_", " ")}
-              </span>
-              <span className="badge badge-neutral">{assetTypes.length} {assetTypes.length === 1 ? "family" : "families"}</span>
-              <span className="badge badge-neutral" style={{ textTransform: "capitalize" }}>{risk} risk</span>
+              {runDeepScan ? (
+                <>
+                  <span className="badge badge-neutral tabular">{formatInr(capital)}</span>
+                  <span className="badge badge-neutral tabular">
+                    {horizonValue} {horizonUnit.replace("_", " ")}
+                  </span>
+                  <span className="badge badge-neutral" style={{ textTransform: "capitalize" }}>{risk} risk</span>
+                </>
+              ) : (
+                <span className="small muted">Direct AI chat · live Upstox quotes · no subagents</span>
+              )}
             </div>
 
             <button type="submit" className="btn btn-primary" disabled={submitting}>
-              <span>{submitting ? "Submitting…" : "Start Research"}</span>
+              <span>{submitting ? "Opening…" : runDeepScan ? "Run Multi-Stock Scan" : "Ask AI"}</span>
               <IconArrowRight size={15} />
             </button>
           </div>

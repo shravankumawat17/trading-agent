@@ -6,7 +6,6 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import {
   IconBriefcase,
-  IconChart,
   IconCompass,
   IconGrid,
   IconHistory,
@@ -18,32 +17,36 @@ import {
   IconSettings,
   IconX,
 } from "@/components/ui/Icons";
-import { DEMO_RUN_ID, DEMO_SESSION_ID } from "@/lib/demo-fixtures";
 import { useWorkspace } from "@/lib/workspace-context";
 
 function routeTitle(pathname: string): string {
-  if (pathname.startsWith("/workspace")) return "Workspace Overview";
-  if (pathname.startsWith("/research")) return "New Research";
+  if (pathname.startsWith("/workspace")) return "Market Overview";
+  if (pathname.startsWith("/research")) return "AI Research";
   if (pathname.startsWith("/portfolio")) return "Portfolio Ledger";
-  if (pathname.startsWith("/assets")) return "Asset Explorer";
+  if (pathname.startsWith("/assets")) return "Market Explorer";
   if (pathname.startsWith("/history")) return "Session History";
-  if (pathname.startsWith("/settings")) return "Settings & Methodology";
-  if (pathname.includes("/runs/")) return "Research Run Report";
-  if (pathname.startsWith("/sessions/")) return "Research Session";
+  if (pathname.startsWith("/settings")) return "Settings";
+  if (pathname.includes("/runs/")) return "Research Allocation Report";
+  if (pathname.startsWith("/sessions/")) return "AI Research Session";
   return "Workspace";
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [navOpen, setNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const { mode, health, sessions, connectionError, refreshSessions, setPreferredMode } = useWorkspace();
 
   useEffect(() => {
-    const theme = window.localStorage.getItem("ira-theme-v2");
+    const theme = window.localStorage.getItem("ira-theme-v3");
     if (theme === "light" || theme === "dark") {
       document.documentElement.setAttribute("data-theme", theme);
     } else {
-      document.documentElement.setAttribute("data-theme", "dark");
+      document.documentElement.setAttribute("data-theme", "light");
+    }
+    const collapsed = window.localStorage.getItem("ira-sidebar-collapsed");
+    if (collapsed === "1") {
+      setSidebarCollapsed(true);
     }
     const density = window.localStorage.getItem("ira-density");
     if (density === "compact" || density === "comfortable") {
@@ -56,9 +59,24 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   const isPg = mode === "live" && health?.persistence === "postgresql";
-  const hasGoldenSeed = mode === "demo" || sessions.some((s) => s.id === DEMO_SESSION_ID);
   const isUpstox = health?.data_provider === "upstox";
   const upstoxConnected = isUpstox && health?.upstox_status === "connected";
+
+  const toggleSidebar = () => {
+    if (typeof window !== "undefined" && window.innerWidth <= 960) {
+      setNavOpen((v) => !v);
+    } else {
+      setSidebarCollapsed((prev) => {
+        const next = !prev;
+        try {
+          window.localStorage.setItem("ira-sidebar-collapsed", next ? "1" : "0");
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+    }
+  };
 
   const badgeLabel =
     connectionError && !health
@@ -104,7 +122,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         : "/assets/EQ-A";
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
@@ -118,12 +136,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <aside className={`sidebar ${navOpen ? "open" : ""}`} aria-label="Workspace navigation">
         <div className="row-between" style={{ paddingRight: 2 }}>
           <Link href="/workspace" onClick={closeNav} className="brand">
-            <div className="monogram-gold" aria-hidden="true">
-              RL
+            <div className="monogram-brand" style={{ width: 34, height: 34, fontSize: 13 }} aria-hidden="true">
+              ₹L
             </div>
             <div>
               <div className="brand-title">RupeeLens</div>
-              <div className="brand-sub">Private Research Studio</div>
+              <div className="brand-sub">Indian Equity Research</div>
             </div>
           </Link>
           <button
@@ -139,7 +157,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <Link href="/research" onClick={closeNav} className="new-research-btn">
           <IconPlus size={15} />
-          <span>New Research</span>
+          <span>New AI Research</span>
         </Link>
 
         <nav className="nav-section" aria-label="Primary">
@@ -150,7 +168,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className={`nav-link ${pathname === "/workspace" ? "active" : ""}`}
           >
             <IconGrid size={16} />
-            <span>Overview</span>
+            <span>Market Overview</span>
           </Link>
           <Link
             href={explorerHref}
@@ -158,7 +176,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className={`nav-link ${pathname.startsWith("/assets") ? "active" : ""}`}
           >
             <IconCompass size={16} />
-            <span>Asset Explorer</span>
+            <span>Market Explorer</span>
+          </Link>
+          <Link
+            href="/research"
+            onClick={closeNav}
+            className={`nav-link ${pathname.startsWith("/research") ? "active" : ""}`}
+          >
+            <IconMessage size={16} />
+            <span>AI Research</span>
           </Link>
           <Link
             href="/portfolio"
@@ -168,16 +194,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <IconBriefcase size={16} />
             <span>Portfolio</span>
           </Link>
-          {hasGoldenSeed && (
-            <Link
-              href={`/sessions/${DEMO_SESSION_ID}/runs/${DEMO_RUN_ID}`}
-              onClick={closeNav}
-              className={`nav-link ${pathname.includes("/runs/") ? "active" : ""}`}
-            >
-              <IconChart size={16} />
-              <span>Golden Report</span>
-            </Link>
-          )}
           <Link
             href="/history"
             onClick={closeNav}
@@ -253,12 +269,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="topbar-left">
             <button
               type="button"
-              className="btn btn-sm mobile-menu-btn"
-              onClick={() => setNavOpen((v) => !v)}
-              aria-expanded={navOpen}
-              aria-label="Toggle navigation menu"
+              className="sidebar-toggle-btn"
+              onClick={toggleSidebar}
+              aria-expanded={!sidebarCollapsed}
+              aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+              title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
             >
-              {navOpen ? <IconX size={16} /> : <IconMenu size={16} />}
+              <IconMenu size={16} />
             </button>
             <span className="topbar-breadcrumb">{routeTitle(pathname)}</span>
           </div>

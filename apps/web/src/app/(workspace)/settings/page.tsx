@@ -24,7 +24,7 @@ interface UpstoxStatus {
 export default function SettingsPage() {
   const { mode, health, preferredMode, setPreferredMode, resetDemo } = useWorkspace();
   const [section, setSection] = useState<SectionId>("display");
-  const [theme, setTheme] = useState<"light" | "dark">("dark");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
   const [note, setNote] = useState<{ text: string; tone: "positive" | "negative" | "info" } | null>(null);
   const [upstox, setUpstox] = useState<UpstoxStatus | null>(null);
@@ -55,16 +55,16 @@ export default function SettingsPage() {
   }, [loadUpstoxStatus]);
 
   useEffect(() => {
-    const savedTheme = window.localStorage.getItem("ira-theme-v2");
+    const savedTheme = window.localStorage.getItem("ira-theme-v3");
     if (savedTheme === "light" || savedTheme === "dark") setTheme(savedTheme);
-    else setTheme("dark");
+    else setTheme("light");
     const savedDensity = window.localStorage.getItem("ira-density");
     if (savedDensity === "compact" || savedDensity === "comfortable") setDensity(savedDensity);
   }, []);
 
   const applyTheme = (next: "light" | "dark") => {
     setTheme(next);
-    window.localStorage.setItem("ira-theme-v2", next);
+    window.localStorage.setItem("ira-theme-v3", next);
     document.documentElement.setAttribute("data-theme", next);
     setNote({ text: `Appearance updated to ${next === "dark" ? "Obsidian" : "Light"} mode.`, tone: "positive" });
   };
@@ -127,17 +127,17 @@ export default function SettingsPage() {
                 <div className="row">
                   <button
                     type="button"
-                    className={`btn btn-sm ${theme === "dark" ? "btn-primary" : ""}`}
-                    onClick={() => applyTheme("dark")}
-                  >
-                    Obsidian (Default)
-                  </button>
-                  <button
-                    type="button"
                     className={`btn btn-sm ${theme === "light" ? "btn-primary" : ""}`}
                     onClick={() => applyTheme("light")}
                   >
-                    Light
+                    Light (Default)
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${theme === "dark" ? "btn-primary" : ""}`}
+                    onClick={() => applyTheme("dark")}
+                  >
+                    Obsidian
                   </button>
                 </div>
               </fieldset>

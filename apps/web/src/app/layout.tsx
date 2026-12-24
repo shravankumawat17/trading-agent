@@ -18,9 +18,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "RupeeLens · Private Indian Investment Research",
+  title: "RupeeLens · Indian Stock Market & AI Research",
   description:
-    "Evidence-first private Indian investment research workstation for equities, ETFs, mutual funds, and commodity funds.",
+    "Live Indian stock market explorer, TradingView-style OHLC charts, and AI-assisted investment research powered by Upstox and NVIDIA Nemotron.",
 };
 
 export default function RootLayout({
@@ -29,7 +29,7 @@ export default function RootLayout({
   return (
     <html
       lang="en-IN"
-      data-theme="dark"
+      data-theme="light"
       className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >

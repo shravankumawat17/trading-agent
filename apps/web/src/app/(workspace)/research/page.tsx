@@ -5,9 +5,9 @@ export default function ResearchStudioPage() {
     <div className="composer-studio">
       <div className="composer-studio-header">
         <h1 className="composer-studio-title">What would you like to research?</h1>
-        <p className="muted" style={{ maxWidth: "54ch", fontSize: 15 }}>
-          Frame your goal in plain language, pick a synthetic preset, or open structured
-          constraints to set exact INR capital, horizon, and exclusions.
+        <p className="muted" style={{ maxWidth: "56ch", fontSize: 15 }}>
+          Ask any question about NSE or BSE stocks, compare live Upstox prices, or open
+          Deep Multi-Stock Scan to compute an exact INR whole-share allocation.
         </p>
       </div>
       <IntakeForm studio />

@@ -367,22 +367,60 @@ def create_app(
             raise HTTPException(404, "Session not found")
         return MessageResult(id=str(uuid4()), text=request.text)
 
-    @app.get("/api/v1/instruments")
-    def list_instruments() -> dict[str, Any]:
+    @app.post("/api/v1/sessions/{session_id}/chat", responses=ERRORS)
+    def chat_turn(session_id: str, request: MessageCreate) -> dict[str, Any]:
         if pg_service:
             try:
-                return {"items": pg_service.list_instruments()}
+                return pg_service.chat_with_assistant(session_id, request.text, request.parent_run_id)
+            except KeyError as exc:
+                raise HTTPException(404, "Session not found") from exc
+        if session_id not in sessions:
+            raise HTTPException(404, "Session not found")
+        return {
+            "user_message_id": str(uuid4()),
+            "assistant_message_id": str(uuid4()),
+            "text": "Connected to G0 fixture API (no database). Configure DATABASE_URL for live AI chat.",
+            "status": "completed",
+            "provider": "fake",
+            "model": "fixture-v1",
+            "tokens": 0,
+            "lookups": [],
+            "synthetic": True,
+        }
+
+    @app.get("/api/v1/instruments")
+    def list_instruments(
+        q: str = Query(default=""),
+        exchange: str = Query(default="all"),
+        asset_type: str = Query(default="all"),
+        page: int = Query(default=1, ge=1),
+        page_size: int = Query(default=50, ge=1, le=100),
+        with_quotes: bool = Query(default=False),
+        paginate: bool = Query(default=False),
+    ) -> dict[str, Any]:
+        if pg_service:
+            try:
+                res = pg_service.list_instruments(
+                    q=q,
+                    exchange=exchange,
+                    asset_type=asset_type,
+                    page=page,
+                    page_size=page_size,
+                    with_quotes=with_quotes,
+                    paginate=paginate,
+                )
+                return res if isinstance(res, dict) else {"items": res}
             except ValueError as exc:
                 raise HTTPException(503, str(exc)) from exc
         now = clock.now()
         items = []
-        for ident, price, active, asset_type in FIXTURE_INSTRUMENTS:
+        for ident, price, active, atype in FIXTURE_INSTRUMENTS:
             data_status = DataStatus.STALE if ident == "EQ-E" else DataStatus.OK
             items.append(
                 {
                     "instrument_id": ident,
                     "name": f"Synthetic {ident}",
-                    "asset_type": asset_type.value,
+                    "asset_type": atype.value,
                     "latest_price_inr": str(price),
                     "active": active,
                     "status": data_status.value,

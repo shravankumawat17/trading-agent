@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
 import time
 from contextlib import asynccontextmanager
@@ -22,11 +23,37 @@ from research_app.screening.engine import DEFAULT_BUY_FEE_INR
 
 _CATALOG_CACHE: tuple[float, list] | None = None
 _CATALOG_TTL_SECONDS = 300.0
+_QUOTE_CACHE: dict[str, tuple[float, dict]] = {}
+_QUOTE_TTL_SECONDS = 60.0
+
+FEATURED_INDIAN_IDS: tuple[str, ...] = (
+    "eq:NSE:INE002A01018",  # Reliance Industries
+    "eq:NSE:INE467B01029",  # TCS
+    "eq:NSE:INE040A01034",  # HDFC Bank
+    "eq:NSE:INE009A01021",  # Infosys
+    "eq:NSE:INE090A01021",  # ICICI Bank
+    "eq:NSE:INE062A01020",  # State Bank of India
+    "eq:NSE:INE397D01024",  # Bharti Airtel
+    "eq:NSE:INE154A01025",  # ITC
+    "eq:NSE:INE018A01030",  # Larsen & Toubro
+    "eq:NSE:INE238A01034",  # Axis Bank
+    "eq:NSE:INE237A01028",  # Kotak Mahindra Bank
+    "eq:NSE:INE030A01027",  # Hindustan Unilever
+    "eq:NSE:INE296A01024",  # Bajaj Finance
+    "eq:NSE:INE044A01036",  # Sun Pharma
+    "eq:NSE:INE280A01028",  # Titan
+    "eq:NSE:INE585B01010",  # Maruti Suzuki
+    "eq:NSE:INE752E01010",  # Power Grid
+    "eq:NSE:INE021A01026",  # Asian Paints
+    "eq:NSE:INE155A01022",  # Tata Motors
+    "eq:NSE:INE081A01020",  # Tata Steel
+)
 
 
 def clear_catalog_cache() -> None:
     global _CATALOG_CACHE
     _CATALOG_CACHE = None
+    _QUOTE_CACHE.clear()
 
 
 def auth_manager() -> UpstoxAuthManager:
@@ -216,3 +243,148 @@ def asset_series(instrument_id):
             )
 
     return asyncio.run(acquire())
+
+
+def live_quotes_map(instrument_ids: list[str]) -> dict[str, dict]:
+    """Fetch and briefly cache live Upstox quotes for a small page of instrument IDs."""
+    now_mono = time.monotonic()
+    result_map: dict[str, dict] = {}
+    missing_ids: list[str] = []
+    for iid in instrument_ids:
+        cached = _QUOTE_CACHE.get(iid)
+        if cached is not None and now_mono - cached[0] < _QUOTE_TTL_SECONDS:
+            result_map[iid] = cached[1]
+        else:
+            missing_ids.append(iid)
+
+    if not missing_ids:
+        return result_map
+
+    async def acquire():
+        async with market_adapter() as adapter:
+            all_insts = await market_catalog(adapter)
+            by_id = {i.instrument_id: i for i in all_insts}
+            targets = [by_id[iid] for iid in missing_ids if iid in by_id]
+            if not targets:
+                return
+            now = datetime.now(UTC)
+            res = await adapter.quotes(targets[:500], now)
+            for obs in res.observations:
+                if obs.kind != "quote" or obs.value is None:
+                    continue
+                entry = {
+                    "latest_price_inr": str(obs.value),
+                    "status": obs.status.value,
+                    "observed_at": obs.observed_at.isoformat(),
+                    "change_label": "Live" if obs.status.value == "ok" else "Last Close",
+                    "change_dir": "flat",
+                }
+                _QUOTE_CACHE[obs.instrument_id] = (time.monotonic(), entry)
+                result_map[obs.instrument_id] = entry
+
+    try:
+        asyncio.run(acquire())
+    except (OSError, ValueError, RuntimeError) as exc:
+        # Preserve already-cached quotes; unquoted instruments remain explicit ("missing")
+        logging.getLogger(__name__).warning("Live quote batch partially unavailable: %s", exc)
+    return result_map
+
+
+def match_instruments_for_text(query_text: str, limit: int = 8) -> list:
+    """Resolve Indian stocks mentioned in free-text chat, or fall back to NSE leaders."""
+    all_insts = catalog()
+    by_id = {i.instrument_id: i for i in all_insts}
+    tokens = [t.strip(".,?!:;()[]\"'").lower() for t in query_text.split() if len(t.strip(".,?!:;()[]\"'")) >= 3]
+    stop = {
+        "the",
+        "and",
+        "for",
+        "with",
+        "what",
+        "which",
+        "are",
+        "nse",
+        "bse",
+        "stock",
+        "stocks",
+        "share",
+        "shares",
+        "india",
+        "indian",
+        "invest",
+        "investment",
+        "should",
+        "buy",
+        "sell",
+        "inr",
+        "rupees",
+        "month",
+        "months",
+        "year",
+        "years",
+        "today",
+        "live",
+        "current",
+        "analyze",
+        "compare",
+        "price",
+        "market",
+        "about",
+        "tell",
+        "please",
+        "give",
+        "best",
+        "good",
+        "key",
+        "risk",
+        "risks",
+        "moderate",
+        "high",
+        "low",
+        "budget",
+    }
+    keywords = [t for t in tokens if t not in stop]
+    featured_rank = {fid: idx for idx, fid in enumerate(FEATURED_INDIAN_IDS)}
+    scored: list[tuple[int, int, int, str, object]] = []
+    if keywords:
+        for inst in all_insts:
+            sym = (inst.symbol or "").lower()
+            name_lower = inst.name.lower()
+            hay = f"{inst.instrument_id.lower()} {sym} {name_lower}"
+            if not any(kw in hay for kw in keywords):
+                continue
+            name_words = set(name_lower.split())
+            if sym in keywords or inst.instrument_id.lower() in keywords:
+                score = 0
+            elif inst.instrument_id in featured_rank:
+                score = 1
+            elif any(kw in name_words for kw in keywords):
+                score = 2
+            else:
+                score = 3
+            scored.append(
+                (
+                    score,
+                    featured_rank.get(inst.instrument_id, 999999),
+                    0 if ":NSE:" in inst.instrument_id else 1,
+                    inst.instrument_id,
+                    inst,
+                )
+            )
+    scored.sort(key=lambda row: (row[0], row[1], row[2], row[3]))
+    matched: list = []
+    seen: set[str] = set()
+    for _, _, _, _, inst in scored:
+        if inst.instrument_id not in seen:
+            matched.append(inst)
+            seen.add(inst.instrument_id)
+        if len(matched) >= limit:
+            break
+    if not matched:
+        for fid in FEATURED_INDIAN_IDS:
+            if fid in by_id and fid not in seen:
+                matched.append(by_id[fid])
+                seen.add(fid)
+            if len(matched) >= limit:
+                break
+    return matched

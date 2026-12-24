@@ -19,7 +19,7 @@ import {
   isFundAsset,
 } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace-context";
-import { useInstruments } from "@/lib/use-instruments";
+import { usePaginatedInstruments } from "@/lib/use-instruments";
 
 type TabId = "overview" | "metrics" | "peers" | "evidence";
 
@@ -29,7 +29,6 @@ export default function AssetWorkspacePage() {
   const assetId = decodeURIComponent(params.assetId);
   const runId = searchParams.get("runId");
   const { mode } = useWorkspace();
-  const instruments = useInstruments();
 
   const [series, setSeries] = useState<AssetSeries | null>(null);
   const [decision, setDecision] = useState<CandidateDecision | null>(null);
@@ -40,29 +39,22 @@ export default function AssetWorkspacePage() {
   const [watchlistPage, setWatchlistPage] = useState(1);
   const WATCHLIST_PAGE_SIZE = 25;
 
+  const {
+    items: filteredUniverse,
+    total: watchlistTotal,
+    page: watchlistCurrentPage,
+    totalPages: watchlistTotalPages,
+  } = usePaginatedInstruments({
+    q: watchlistQuery,
+    assetType: universeFilter,
+    page: watchlistPage,
+    pageSize: WATCHLIST_PAGE_SIZE,
+    withQuotes: true,
+  });
+
   const meta = useMemo(
-    () => instruments.find((i) => i.instrument_id === assetId) ?? null,
-    [assetId, instruments],
-  );
-
-  const filteredUniverseAll = useMemo(() => {
-    const q = watchlistQuery.trim().toLowerCase();
-    return instruments.filter((i) => {
-      if (universeFilter !== "all" && i.asset_type !== universeFilter) return false;
-      if (q && !i.instrument_id.toLowerCase().includes(q) && !(i.name ?? "").toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [universeFilter, instruments, watchlistQuery]);
-
-  const watchlistTotalPages = Math.max(1, Math.ceil(filteredUniverseAll.length / WATCHLIST_PAGE_SIZE));
-  const watchlistCurrentPage = Math.min(watchlistPage, watchlistTotalPages);
-  const filteredUniverse = useMemo(
-    () =>
-      filteredUniverseAll.slice(
-        (watchlistCurrentPage - 1) * WATCHLIST_PAGE_SIZE,
-        watchlistCurrentPage * WATCHLIST_PAGE_SIZE,
-      ),
-    [filteredUniverseAll, watchlistCurrentPage],
+    () => filteredUniverse.find((i) => i.instrument_id === assetId) ?? null,
+    [assetId, filteredUniverse],
   );
 
   const loadAsset = useCallback(async () => {
@@ -113,11 +105,20 @@ export default function AssetWorkspacePage() {
   const decisionMeta = decision ? candidateStatusMeta(decision.status) : null;
   const peers = useMemo(
     () =>
-      instruments
-        .filter((i) => meta && i.asset_type === meta.asset_type && i.instrument_id !== assetId)
-        .slice(0, 50),
-    [assetId, meta, instruments],
+      filteredUniverse
+        .filter((i) => (!meta || i.asset_type === meta.asset_type) && i.instrument_id !== assetId)
+        .slice(0, 12),
+    [assetId, meta, filteredUniverse],
   );
+
+  const latestCandle = series?.candles?.length ? series.candles[series.candles.length - 1] : null;
+  const prevCandle = series?.candles && series.candles.length > 1 ? series.candles[series.candles.length - 2] : null;
+  const latestNav = series?.nav?.length ? series.nav[series.nav.length - 1] : null;
+  const displayPrice = meta?.latest_price_inr || latestCandle?.close || latestNav?.nav || "";
+  const seriesChangePct =
+    latestCandle?.close && prevCandle?.close && Number(prevCandle.close) > 0
+      ? ((Number(latestCandle.close) - Number(prevCandle.close)) / Number(prevCandle.close)) * 100
+      : null;
 
   return (
     <div className="stack-lg">
@@ -134,12 +135,16 @@ export default function AssetWorkspacePage() {
           </p>
         </div>
         <div className="page-actions">
-          {meta && (
-            <span className="tabular display-font" style={{ fontSize: 26, fontWeight: 500, letterSpacing: "-0.025em", marginRight: 4 }}>
-              {meta.latest_price_inr ? formatInr(meta.latest_price_inr) : "Quote unavailable"}
+          {displayPrice ? (
+            <span className="tabular display-font" style={{ fontSize: 26, fontWeight: 600, letterSpacing: "-0.025em", marginRight: 4 }}>
+              {formatInr(displayPrice)}
+            </span>
+          ) : (
+            <span className="small muted" style={{ marginRight: 4 }}>
+              Quote loading
             </span>
           )}
-          {meta && (
+          {meta && meta.change_label !== "—" ? (
             <Badge
               label={
                 meta.change_dir === "up"
@@ -150,7 +155,18 @@ export default function AssetWorkspacePage() {
               }
               tone={meta.status === "stale" ? "warning" : meta.change_dir === "up" ? "positive" : meta.change_dir === "down" ? "negative" : "neutral"}
             />
-          )}
+          ) : seriesChangePct !== null ? (
+            <Badge
+              label={`${seriesChangePct >= 0 ? "▲ +" : "▼ "}${seriesChangePct.toFixed(2)}%`}
+              tone={seriesChangePct > 0 ? "positive" : seriesChangePct < 0 ? "negative" : "neutral"}
+            />
+          ) : null}
+          <Link
+            href={`/research?prompt=${encodeURIComponent(`Analyze ${meta?.name ?? assetId} (${assetId}) with its current price and key risks.`)}`}
+            className="btn btn-sm btn-primary"
+          >
+            Ask AI
+          </Link>
           {runId && (
             <Link
               href={`/sessions/00000000-0000-0000-0000-000000000001/runs/${encodeURIComponent(runId)}`}
@@ -165,7 +181,7 @@ export default function AssetWorkspacePage() {
       <div className="filter-pills" role="tablist" aria-label="Filter fixture universe by asset family">
         {(
           [
-            ["all", `All instruments (${instruments.length})`],
+            ["all", `All instruments (${watchlistTotal.toLocaleString("en-IN")})`],
             ["equity", "Equities"],
             ["etf", "ETFs"],
             ["open_end_fund", "Mutual Funds"],
@@ -429,7 +445,7 @@ export default function AssetWorkspacePage() {
           <p className="small muted">
             {mode === "demo"
               ? "Canonical synthetic examples"
-              : `${filteredUniverseAll.length.toLocaleString("en-IN")} authorized NSE/BSE identities. Quotes load on demand.`}
+              : `${watchlistTotal.toLocaleString("en-IN")} authorized NSE/BSE identities.`}
           </p>
           <input
             type="search"
@@ -471,7 +487,7 @@ export default function AssetWorkspacePage() {
                   </div>
                   <div className="stack" style={{ gap: 1, alignItems: "flex-end" }}>
                     <span className="tabular" style={{ fontSize: 13, fontWeight: 600 }}>
-                      {formatInr(inst.latest_price_inr)}
+                      {inst.latest_price_inr ? formatInr(inst.latest_price_inr) : "—"}
                     </span>
                     <span
                       className={inst.change_dir === "up" ? "text-pos" : inst.change_dir === "down" ? "text-neg" : "muted"}

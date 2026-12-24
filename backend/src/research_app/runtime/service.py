@@ -635,6 +635,123 @@ class IntegratedService:
             )
         return mid
 
+    def chat_with_assistant(
+        self,
+        session_id: str,
+        user_text: str,
+        parent_run_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Direct conversational AI turn grounded in real Upstox market data (no unnecessary subagents)."""
+        if self.get_session(session_id) is None:
+            raise KeyError("Session not found")
+
+        from research_app.models.gateway import ModelGatewayError, gateway_from_environment
+
+        now = utc_now()
+        user_msg_id = self.append_message(
+            session_id=session_id,
+            role="user",
+            text=user_text,
+            child_run_id=parent_run_id,
+            status="completed",
+            synthetic=self._data_provider() != "upstox",
+            now=now,
+        )
+
+        # Gather real live Indian stock quotes relevant to the user's question
+        live = self._data_provider() == "upstox"
+        lookups: list[str] = []
+        quote_lookups: list[dict[str, Any]] = []
+        market_lines: list[str] = []
+        if live:
+            try:
+                from .market_data import live_quotes_map, match_instruments_for_text
+
+                matched = match_instruments_for_text(user_text, limit=8)
+                quotes = live_quotes_map([m.instrument_id for m in matched])
+                for m in matched:
+                    q = quotes.get(m.instrument_id)
+                    lookups.append(f"{m.name} ({m.instrument_id})")
+                    if q and q.get("latest_price_inr"):
+                        quote_lookups.append(
+                            {
+                                "instrument_id": m.instrument_id,
+                                "symbol": m.symbol or m.name,
+                                "name": m.name,
+                                "price_inr": q["latest_price_inr"],
+                            }
+                        )
+                        market_lines.append(
+                            f"- {m.symbol or m.name} ({m.name}) [{m.instrument_id}]: INR {q['latest_price_inr']} "
+                            f"({q.get('change_label', 'Live')}), Observed {q.get('observed_at')}"
+                        )
+                    else:
+                        market_lines.append(f"- {m.symbol or m.name} ({m.name}) [{m.instrument_id}]: quote unavailable")
+            except (OSError, ValueError, RuntimeError) as exc:
+                market_lines.append(f"- Live Upstox lookup note: {exc}")
+        else:
+            for ident, price, active, atype in FIXTURE_INSTRUMENTS[:5]:
+                lookups.append(ident)
+                quote_lookups.append({"instrument_id": ident, "symbol": ident, "name": ident, "price_inr": str(price)})
+                market_lines.append(f"- {ident} ({atype.value}): INR {price} (active={active}, synthetic)")
+
+        history = self.list_messages(session_id)[-8:]
+        history_text = "\n".join(f"{m['role'].upper()}: {m['text']}" for m in history[:-1])
+
+        report_context = ""
+        if parent_run_id:
+            rep = self.get_report(parent_run_id, version=1)
+            if rep:
+                report_context = f"\nPinned Research Run ({parent_run_id}, outcome={rep.outcome}): " + ", ".join(
+                    f"{c.instrument_id}={c.status}({c.reason_code}, INR {c.price_inr})" for c in rep.candidates[:10]
+                )
+
+        prompt = (
+            "You are RupeeLens, an evidence-first Indian stock market research assistant. "
+            "Use the real INR market data below to guide the user clearly on stock selection, affordability, "
+            "capital allocation, pros/cons, and key risks. Never invent prices, never promise guaranteed profits, "
+            "and remind the user that final order execution happens on their external broker.\n\n"
+            f"Live Market Data:\n{chr(10).join(market_lines)}\n"
+            f"{report_context}\n"
+            f"{('Recent Conversation:' + chr(10) + history_text + chr(10)) if history_text else ''}"
+            f"User Question: {user_text}"
+        )
+
+        gateway = gateway_from_environment()
+        try:
+            model_res, usage = gateway.generate(prompt)
+            reply_text = model_res.summary.strip()
+            reply_status = "completed"
+            is_synth = bool(model_res.synthetic)
+        except ModelGatewayError as exc:
+            reply_text = f"AI model call failed ({exc}). Market data checked:\n" + "\n".join(market_lines)
+            reply_status = "error"
+            is_synth = True
+            usage = None
+
+        asst_now = utc_now()
+        asst_msg_id = self.append_message(
+            session_id=session_id,
+            role="assistant",
+            text=reply_text,
+            child_run_id=parent_run_id,
+            evidence_ids=lookups[:6],
+            status=reply_status,
+            synthetic=is_synth,
+            now=asst_now,
+        )
+        return {
+            "user_message_id": user_msg_id,
+            "assistant_message_id": asst_msg_id,
+            "text": reply_text,
+            "status": reply_status,
+            "provider": usage.provider if usage else os.getenv("MODEL_PROVIDER", "fake"),
+            "model": usage.model if usage else os.getenv("NVIDIA_MODEL", ""),
+            "tokens": usage.tokens if usage else 0,
+            "lookups": quote_lookups,
+            "synthetic": is_synth,
+        }
+
     # ---- Evidence & Instruments ----
     def get_evidence(self, evidence_id: str) -> EvidenceRef | None:
         with self.engine.connect() as conn:
@@ -673,29 +790,117 @@ class IntegratedService:
             raise ValueError(f"Unsupported DATA_PROVIDER: {provider!r}")
         return provider
 
-    def list_instruments(self) -> list[dict[str, Any]]:
+    def list_instruments(
+        self,
+        *,
+        q: str = "",
+        exchange: str = "all",
+        asset_type: str = "all",
+        page: int = 1,
+        page_size: int = 50,
+        with_quotes: bool = False,
+        paginate: bool = False,
+    ) -> list[dict[str, Any]] | dict[str, Any]:
         if self._data_provider() == "upstox":
-            from .market_data import catalog
+            from .market_data import FEATURED_INDIAN_IDS, catalog, live_quotes_map
 
+            all_insts = catalog()
+            featured_rank = {fid: idx for idx, fid in enumerate(FEATURED_INDIAN_IDS)}
+            # Put featured NSE leaders first when browsing unfiltered, while keeping all 22,925 accessible
+            all_insts_sorted = sorted(
+                all_insts,
+                key=lambda i: (
+                    0 if i.instrument_id in featured_rank else 1,
+                    featured_rank.get(i.instrument_id, 999999),
+                    0 if ":NSE:" in i.instrument_id else 1,
+                    i.instrument_id,
+                ),
+            )
+            q_lower = q.strip().lower()
+            filtered = [
+                i
+                for i in all_insts_sorted
+                if (asset_type == "all" or i.asset_type.value == asset_type)
+                and (exchange == "all" or f":{exchange.upper()}:" in i.instrument_id)
+                and (
+                    not q_lower
+                    or q_lower in i.instrument_id.lower()
+                    or q_lower in i.name.lower()
+                    or q_lower in (i.symbol or "").lower()
+                )
+            ]
+            if q_lower:
+                filtered.sort(
+                    key=lambda i: (
+                        0
+                        if (i.symbol or "").lower() == q_lower
+                        else 1
+                        if (i.symbol or "").lower().startswith(q_lower)
+                        else 2
+                        if i.instrument_id in featured_rank
+                        else 3
+                        if i.name.lower().startswith(q_lower)
+                        else 4,
+                        featured_rank.get(i.instrument_id, 999999),
+                        0 if ":NSE:" in i.instrument_id else 1,
+                        i.instrument_id,
+                    )
+                )
+            total = len(filtered)
+            if paginate:
+                safe_page = max(1, page)
+                safe_size = max(1, min(100, page_size))
+                start = (safe_page - 1) * safe_size
+                page_insts = filtered[start : start + safe_size]
+                quotes = live_quotes_map([i.instrument_id for i in page_insts]) if with_quotes else {}
+                items = []
+                for i in page_insts:
+                    qinfo = quotes.get(i.instrument_id, {})
+                    items.append(
+                        {
+                            **i.model_dump(mode="json"),
+                            "latest_price_inr": qinfo.get("latest_price_inr"),
+                            "status": qinfo.get("status", "missing"),
+                            "change_label": qinfo.get("change_label", "—"),
+                            "change_dir": qinfo.get("change_dir", "flat"),
+                            "volume": qinfo.get("volume"),
+                            "high": qinfo.get("high"),
+                            "low": qinfo.get("low"),
+                            "as_of": qinfo.get("observed_at", utc_now().isoformat()),
+                            "synthetic": False,
+                        }
+                    )
+                return {
+                    "items": items,
+                    "total": total,
+                    "page": safe_page,
+                    "page_size": safe_size,
+                    "total_pages": max(1, (total + safe_size - 1) // safe_size),
+                }
+
+            # Non-paginated legacy callers: still enrich top 40 featured stocks with live quotes if requested
+            quotes = live_quotes_map([i.instrument_id for i in filtered[:40]]) if with_quotes else {}
             return [
                 {
                     **i.model_dump(mode="json"),
-                    "latest_price_inr": None,
-                    "status": "missing",
-                    "as_of": utc_now().isoformat(),
+                    "latest_price_inr": quotes.get(i.instrument_id, {}).get("latest_price_inr"),
+                    "status": quotes.get(i.instrument_id, {}).get("status", "missing"),
+                    "change_label": quotes.get(i.instrument_id, {}).get("change_label", "—"),
+                    "change_dir": quotes.get(i.instrument_id, {}).get("change_dir", "flat"),
+                    "as_of": quotes.get(i.instrument_id, {}).get("observed_at", utc_now().isoformat()),
                     "synthetic": False,
                 }
-                for i in catalog()
+                for i in filtered
             ]
         now = self.fixture_clock.now()
         out: list[dict[str, Any]] = []
-        for ident, price, active, asset_type in FIXTURE_INSTRUMENTS:
+        for ident, price, active, atype in FIXTURE_INSTRUMENTS:
             data_status = DataStatus.STALE if ident == "EQ-E" else DataStatus.OK
             out.append(
                 {
                     "instrument_id": ident,
                     "name": f"Synthetic {ident}",
-                    "asset_type": asset_type.value,
+                    "asset_type": atype.value,
                     "latest_price_inr": str(price),
                     "active": active,
                     "status": data_status.value,
@@ -704,6 +909,8 @@ class IntegratedService:
                     "synthetic": True,
                 }
             )
+        if paginate:
+            return {"items": out, "total": len(out), "page": 1, "page_size": len(out), "total_pages": 1}
         return out
 
     def get_asset_series(self, asset_id: str) -> AssetSeries | None:

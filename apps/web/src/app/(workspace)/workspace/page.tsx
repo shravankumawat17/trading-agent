@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { createApiClient } from "@/api/client-wrapper/client";
 import type { AssetType, PortfolioValuation } from "@/api/client-wrapper/types";
 import { Badge } from "@/components/ui/Badge";
@@ -9,23 +9,20 @@ import {
   IconArrowRight,
   IconArrowUpRight,
   IconBriefcase,
-  IconChart,
   IconChevronRight,
-  IconPlus,
+  IconMessage,
   IconSearch,
   IconSettings,
 } from "@/components/ui/Icons";
 import { demoAdapter } from "@/lib/demo-adapter";
-import { DEMO_RUN_ID, DEMO_SESSION_ID } from "@/lib/demo-fixtures";
 import { ASSET_TYPE_LABELS, formatInr, formatTimestamp } from "@/lib/format";
-import { useInstrumentsState } from "@/lib/use-instruments";
+import { usePaginatedInstruments } from "@/lib/use-instruments";
 import { useWorkspace } from "@/lib/workspace-context";
 
 const PAGE_SIZE = 50;
 
 export default function WorkspaceOverviewPage() {
   const { mode, health, sessions } = useWorkspace();
-  const { items: instruments, loading: instrumentsLoading, error: instrumentsError } = useInstrumentsState();
   const [valuation, setValuation] = useState<PortfolioValuation | null>(null);
   const [portfolioError, setPortfolioError] = useState<string | null>(null);
   const [familyFilter, setFamilyFilter] = useState<"all" | AssetType>("all");
@@ -33,6 +30,22 @@ export default function WorkspaceOverviewPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
   const [entryCount, setEntryCount] = useState<number>(0);
+
+  const {
+    items: filtered,
+    total,
+    page: currentPage,
+    totalPages,
+    loading: instrumentsLoading,
+    error: instrumentsError,
+  } = usePaginatedInstruments({
+    q: searchQuery,
+    exchange: exchangeFilter,
+    assetType: familyFilter,
+    page,
+    pageSize: PAGE_SIZE,
+    withQuotes: true,
+  });
 
   useEffect(() => {
     let active = true;
@@ -91,58 +104,39 @@ export default function WorkspaceOverviewPage() {
     };
   }, [mode]);
 
-  const filteredAll = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return instruments.filter((i) => {
-      if (familyFilter !== "all" && i.asset_type !== familyFilter) return false;
-      if (exchangeFilter !== "all" && !i.instrument_id.includes(`:${exchangeFilter}:`)) return false;
-      if (q && !i.instrument_id.toLowerCase().includes(q) && !(i.name ?? "").toLowerCase().includes(q)) return false;
-      return true;
-    });
-  }, [exchangeFilter, familyFilter, instruments, searchQuery]);
-
-  const totalPages = Math.max(1, Math.ceil(filteredAll.length / PAGE_SIZE));
-  const currentPage = Math.min(page, totalPages);
   const startIdx = (currentPage - 1) * PAGE_SIZE;
-  const filtered = useMemo(
-    () => filteredAll.slice(startIdx, startIdx + PAGE_SIZE),
-    [filteredAll, startIdx],
-  );
 
   const isPg = mode === "live" && health?.persistence === "postgresql";
-  const hasGoldenSeed = mode === "demo" || sessions.some((s) => s.id === DEMO_SESSION_ID);
   const isUpstox = health?.data_provider === "upstox";
   const explorerHref =
-    mode === "demo" ? "/assets/EQ-A" : filtered[0] ? `/assets/${encodeURIComponent(filtered[0].instrument_id)}` : "/workspace";
+    mode === "demo"
+      ? "/assets/EQ-A"
+      : filtered[0]
+        ? `/assets/${encodeURIComponent(filtered[0].instrument_id)}`
+        : "/assets/eq%3ANSE%3AINE002A01018";
   const pnlNum = valuation ? Number(valuation.unrealized_pnl_inr) : 0;
 
   return (
     <div className="stack-lg">
       <div className="page-header">
         <div className="page-header-copy">
-          <h1>Research Overview</h1>
+          <h1>Indian Market &amp; Research Overview</h1>
           <p className="small muted">
             {isPg
-              ? `PostgreSQL · DATA_PROVIDER=${health?.data_provider ?? "synthetic"} · MODEL_PROVIDER=${health?.model_provider ?? "fake"}${isUpstox ? ` · Upstox: ${health?.upstox_status ?? "unknown"}` : ""}.`
+              ? `Live PostgreSQL · Data: ${health?.data_provider ?? "synthetic"}${isUpstox ? ` (${health?.upstox_status ?? "checking"})` : ""} · AI: ${health?.model_provider ?? "nvidia"}.`
               : mode === "live"
                 ? "Live API mode selected — check backend connection status in Settings."
-                : "Operating on deterministic synthetic G0 fixtures. No live quotes or brokerage orders."}
+                : "Offline Demo mode active. Switch to Live API in Settings to query Upstox & Nemotron."}
           </p>
         </div>
         <div className="page-actions">
-          {hasGoldenSeed && (
-            <Link href={`/sessions/${DEMO_SESSION_ID}/runs/${DEMO_RUN_ID}`} className="btn btn-sm">
-              <IconChart size={14} />
-              <span>Golden Report</span>
-            </Link>
-          )}
           <Link href="/portfolio" className="btn btn-sm">
             <IconBriefcase size={14} />
             <span>Portfolio</span>
           </Link>
           <Link href="/research" className="btn btn-sm btn-primary">
-            <IconPlus size={14} />
-            <span>New Research</span>
+            <IconMessage size={14} />
+            <span>Ask AI Research</span>
           </Link>
         </div>
       </div>
@@ -169,7 +163,7 @@ export default function WorkspaceOverviewPage() {
           </div>
 
           <div className="stack" style={{ gap: 6 }}>
-            <div className="tabular" style={{ fontSize: "clamp(30px, 3vw, 40px)", fontWeight: 600, letterSpacing: "-0.035em", lineHeight: 1.08, color: "var(--text-primary)" }}>
+            <div className="tabular" style={{ fontSize: "clamp(30px, 3vw, 40px)", fontWeight: 600, letterSpacing: "-0.035em", lineHeight: 1.08, color: "#ffffff" }}>
               {valuation ? formatInr(valuation.market_value_inr) : entryCount === 0 && mode === "live" ? "No portfolio yet" : "Valuation unavailable"}
             </div>
             <div className="row" style={{ gap: 14 }}>
@@ -263,7 +257,7 @@ export default function WorkspaceOverviewPage() {
             </div>
             <div className="row-between small">
               <span className="muted">Catalog Identities</span>
-              <strong className="tabular">{instrumentsLoading ? "Loading…" : instruments.length.toLocaleString("en-IN")}</strong>
+              <strong className="tabular">{instrumentsLoading ? "Loading…" : total.toLocaleString("en-IN")}</strong>
             </div>
           </div>
 
@@ -273,22 +267,22 @@ export default function WorkspaceOverviewPage() {
               <span>Data &amp; Upstox</span>
             </Link>
             <Link href="/research" className="btn btn-sm btn-primary">
-              <span>Start Session</span>
+              <span>Ask AI Copilot</span>
               <IconArrowRight size={14} />
             </Link>
           </div>
         </div>
       </section>
 
-      {/* Instrument Universe Table */}
+      {/* Live Indian Market Watchlist Table */}
       <section className="card stack" aria-labelledby="universe-heading">
         <div className="row-between">
           <div>
-            <h2 id="universe-heading">Research Universe</h2>
+            <h2 id="universe-heading">Indian Stock Market Watchlist</h2>
             <p className="small muted">
               {isUpstox
-                ? `Showing ${filteredAll.length === 0 ? 0 : startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, filteredAll.length)} of ${filteredAll.length.toLocaleString("en-IN")} Upstox cash-market identities. Browse every page or search by name/ISIN.`
-                : "Select an instrument to view OHLC candlesticks, mutual fund NAV curves, metrics, and provenance."}
+                ? `Showing ${total === 0 ? 0 : startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, total)} of ${total.toLocaleString("en-IN")} NSE & BSE stocks with live Upstox quotes.`
+                : "Select an instrument to inspect OHLC candlesticks, mutual fund NAV curves, metrics, and provenance."}
             </p>
           </div>
           <div className="row" style={{ gap: 10 }}>
@@ -305,14 +299,14 @@ export default function WorkspaceOverviewPage() {
                   setSearchQuery(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Search ID, ISIN, or name…"
+                placeholder="Search TCS, RELIANCE, ISIN…"
                 aria-label="Search instruments"
-                style={{ paddingLeft: 30, width: 220, minHeight: 32 }}
+                style={{ paddingLeft: 30, width: 240, minHeight: 34 }}
               />
             </div>
             {filtered.length > 0 && (
               <Link href={explorerHref} className="small" style={{ fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <span>Open Explorer</span>
+                <span>Open Chart Explorer</span>
                 <IconArrowUpRight size={14} />
               </Link>
             )}
@@ -330,7 +324,7 @@ export default function WorkspaceOverviewPage() {
           <div className="filter-pills" role="tablist" aria-label="Filter universe by asset type">
             {(
               [
-                ["all", `All (${instruments.length.toLocaleString("en-IN")})`],
+                ["all", `All (${total.toLocaleString("en-IN")})`],
                 ["equity", "Equities"],
                 ["etf", "ETFs"],
                 ["open_end_fund", "Mutual Funds"],
@@ -379,23 +373,24 @@ export default function WorkspaceOverviewPage() {
           <table>
             <thead>
               <tr>
-                <th>Instrument</th>
-                <th>Asset Family</th>
+                <th>Symbol &amp; Company</th>
+                <th>Type</th>
+                <th className="num">Live Price (INR)</th>
+                <th className="num">Day Change</th>
                 <th>Status</th>
-                <th className="num">Quote / NAV</th>
-                <th className="num">Action</th>
+                <th className="num">Actions</th>
               </tr>
             </thead>
             <tbody>
               {instrumentsLoading ? (
                 <tr>
-                  <td colSpan={5} className="muted" style={{ textAlign: "center", padding: 22 }}>
-                    Loading instrument catalog…
+                  <td colSpan={6} className="muted" style={{ textAlign: "center", padding: 24 }}>
+                    Fetching live Indian market quotes…
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="muted" style={{ textAlign: "center", padding: 22 }}>
+                  <td colSpan={6} className="muted" style={{ textAlign: "center", padding: 24 }}>
                     No instruments match the current filter or search.
                   </td>
                 </tr>
@@ -405,47 +400,70 @@ export default function WorkspaceOverviewPage() {
                     <td>
                       <Link
                         href={`/assets/${encodeURIComponent(inst.instrument_id)}`}
-                        style={{ fontWeight: 600, color: "var(--text-primary)" }}
+                        style={{ fontWeight: 600, color: "var(--text-primary)", textDecoration: "none" }}
                       >
-                        {inst.instrument_id}
+                        {inst.symbol || inst.instrument_id}
                       </Link>
-                      {inst.name && inst.name !== inst.instrument_id && (
-                        <div className="small muted">{inst.name}</div>
-                      )}
+                      <div className="small muted">
+                        {inst.name && inst.name !== inst.symbol ? `${inst.name} · ` : ""}
+                        <span className="mono">{inst.instrument_id}</span>
+                      </div>
                     </td>
                     <td className="small muted">{ASSET_TYPE_LABELS[inst.asset_type]}</td>
+                    <td className="num tabular" style={{ fontWeight: 600 }}>
+                      {inst.latest_price_inr ? formatInr(inst.latest_price_inr) : "—"}
+                    </td>
+                    <td
+                      className="num tabular"
+                      style={{
+                        fontWeight: 600,
+                        color:
+                          inst.change_dir === "up"
+                            ? "var(--pos-fg)"
+                            : inst.change_dir === "down"
+                              ? "var(--neg-fg)"
+                              : "var(--text-muted)",
+                      }}
+                    >
+                      {inst.change_label || "—"}
+                    </td>
                     <td>
                       <Badge
                         label={
                           inst.status === "missing"
                             ? "Quote on demand"
                             : inst.status === "stale"
-                              ? "Stale"
+                              ? "Market Closed"
                               : inst.active
-                                ? "Active"
+                                ? "Live"
                                 : "Inactive"
                         }
                         tone={
                           inst.status === "missing"
                             ? "neutral"
                             : inst.status === "stale"
-                              ? "warning"
+                              ? "info"
                               : inst.active
                                 ? "positive"
                                 : "negative"
                         }
                       />
                     </td>
-                    <td className="num tabular" style={{ fontWeight: 600 }}>
-                      {inst.latest_price_inr ? formatInr(inst.latest_price_inr) : "—"}
-                    </td>
                     <td className="num">
-                      <Link
-                        href={`/assets/${encodeURIComponent(inst.instrument_id)}`}
-                        className="btn btn-sm"
-                      >
-                        Inspect
-                      </Link>
+                      <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+                        <Link
+                          href={`/assets/${encodeURIComponent(inst.instrument_id)}`}
+                          className="btn btn-sm"
+                        >
+                          Chart
+                        </Link>
+                        <Link
+                          href={`/research?prompt=${encodeURIComponent(`Analyze ${inst.name || inst.symbol || inst.instrument_id} (${inst.instrument_id}) with current price, key risks, and suitability.`)}`}
+                          className="btn btn-sm btn-primary"
+                        >
+                          Ask AI
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -457,7 +475,7 @@ export default function WorkspaceOverviewPage() {
         {totalPages > 1 && (
           <div className="row-between" style={{ paddingTop: 4 }}>
             <span className="small muted tabular">
-              Page {currentPage.toLocaleString("en-IN")} of {totalPages.toLocaleString("en-IN")} ({filteredAll.length.toLocaleString("en-IN")} instruments)
+              Page {currentPage.toLocaleString("en-IN")} of {totalPages.toLocaleString("en-IN")} ({total.toLocaleString("en-IN")} instruments)
             </span>
             <div className="row" style={{ gap: 6 }}>
               <button type="button" className="btn btn-sm" disabled={currentPage <= 1} onClick={() => setPage(1)}>

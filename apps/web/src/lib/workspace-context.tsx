@@ -30,7 +30,7 @@ interface WorkspaceContextValue {
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue>({
-  mode: "demo",
+  mode: "checking",
   health: null,
   sessions: [],
   connectionError: null,
@@ -41,8 +41,8 @@ const WorkspaceContext = createContext<WorkspaceContextValue>({
 });
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const [preferredMode, setPreferredModeState] = useState<"auto" | "demo">("demo");
-  const [mode, setMode] = useState<TransportMode>("demo");
+  const [preferredMode, setPreferredModeState] = useState<"auto" | "demo">("auto");
+  const [mode, setMode] = useState<TransportMode>("checking");
   const [health, setHealth] = useState<BackendHealthInfo | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [connectionError, setConnectionError] = useState<string | null>(null);
@@ -50,7 +50,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const refreshSessions = useCallback(async () => {
     const pref =
       typeof window !== "undefined" ? (window.localStorage.getItem("ira-mode") as "auto" | "demo" | null) : null;
-    const effectivePref = pref === "auto" ? "auto" : "demo";
+    // Default to "auto" so real live Upstox + PostgreSQL + AI connects automatically when running
+    const effectivePref = pref === "demo" ? "demo" : "auto";
     setPreferredModeState(effectivePref);
 
     if (effectivePref === "demo") {
@@ -71,15 +72,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setHealth(hJson);
         setMode("live");
         setConnectionError(
-          hRes.ok ? null : `Backend /health check returned HTTP ${hRes.status}; provider metadata unavailable.`,
+          hRes.ok ? null : `Backend /health returned HTTP ${hRes.status}; provider status unavailable.`,
         );
         setSessions(sRes.data.items);
         return;
       }
-      setConnectionError(`Backend /api/v1/sessions returned HTTP ${sRes.response.status}. Not substituting demo data.`);
-    } catch (err) {
       setConnectionError(
-        `Backend unreachable (${err instanceof Error ? err.message : "network error"}). Not substituting demo data.`,
+        `Backend API returned HTTP ${sRes.response.status}. Start the local backend or switch to Offline Demo in Settings.`,
+      );
+    } catch {
+      setConnectionError(
+        "Backend API is not reachable from this browser. Start the backend server or click Switch to Demo.",
       );
     }
     setHealth(null);

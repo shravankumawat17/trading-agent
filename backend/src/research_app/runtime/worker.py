@@ -60,56 +60,34 @@ def _process_pending_followups(service: IntegratedService, gateway: ModelGateway
         user_text = payload["text"]
         report = service.get_report(run_id, version=1)
         now = utc_now()
-        # Refuse to forward live/non-synthetic report context to an unverified hosted model gateway.
-        model_provider = os.getenv("MODEL_PROVIDER", "fake")
-        if report is not None and not report.synthetic and model_provider != "fake":
-            service.append_message(
-                session_id=session_id,
-                role="assistant",
-                text="Follow-up blocked: hosted model processing is disabled for live Upstox market data under current rights policy.",
-                child_run_id=run_id,
-                report_version=report.version,
-                status="blocked",
-                synthetic=True,
-                now=now,
-            )
-            payload["status"] = "BLOCKED"
-            service.repo.append_event(
-                owner_id=service.owner_id,
-                run_id=run_id,
-                event_type="followup.blocked",
-                payload={"message_id": payload["message_id"], "reason": "HOSTED_MODEL_RIGHTS_POLICY"},
-                now=now,
-            )
-            service.put_stage_artifact(run_id, row["artifact_key"], payload, now)
-            handled += 1
-            continue
         context_summary = (
             f"Run {run_id} outcome={report.outcome}, "
-            f"candidates={[f'{c.instrument_id}:{c.status}({c.reason_code})' for c in report.candidates]}"
+            f"candidates={[f'{c.instrument_id}:{c.status}({c.reason_code})' for c in report.candidates[:12]]}"
             if report
-            else f"Run {run_id} (report not yet published)"
+            else f"Run {run_id}"
         )
         prompt_label = (
             "Authoritative synthetic context" if (report is None or report.synthetic) else "Authoritative context"
         )
         prompt = f"User follow-up: {user_text}\n{prompt_label}: {context_summary}"
         try:
-            from research_app.models.gateway import LocalModelGateway, NvidiaModelGateway
-
             snap_raw = service.get_stage_artifact(run_id, "snapshot")
-            selected = LocalModelGateway() if isinstance(gateway, NvidiaModelGateway) else gateway
+            selected = gateway
             if snap_raw and report:
                 snapshot = DatasetSnapshot.model_validate(snap_raw)
                 context, _ = research_context(snapshot, report.candidates, report.allocation)
-                selected = select_research_gateway(selected, snapshot)
-                prompt = f"Answer only from supplied evidence. Cite evidence IDs and state uncertainty.\nQuestion: {user_text}\nEvidence: {context}"
+                selected = select_research_gateway(
+                    gateway,
+                    snapshot,
+                    allow_hosted=os.getenv("UPSTOX_OWNER_CONSENT") == "1",
+                )
+                prompt = (
+                    "You are RupeeLens, an evidence-first Indian stock market research assistant. "
+                    "Answer concisely using the real INR market data and evidence IDs below. State uncertainty honestly.\n"
+                    f"Question: {user_text}\nEvidence: {context}"
+                )
             model_res, usage = selected.generate(prompt)
-            reply_text = (
-                f"{model_res.summary} "
-                f"(provider={usage.provider}, model={usage.model}, tokens={usage.tokens}). "
-                f"Context: {context_summary}."
-            )
+            reply_text = f"{model_res.summary.strip()}\n\n— {usage.provider}/{usage.model} ({usage.tokens} tokens)"
             ev_ids = [ev for c in (report.candidates if report else []) for ev in c.evidence_ids][:5]
             service.append_message(
                 session_id=session_id,
@@ -261,7 +239,12 @@ def run_worker_tick(
                 model_heartbeat.start()
                 try:
                     model_res, usage, model_claim = analyze_snapshot(
-                        model_svc, snapshot, candidates, allocation, request
+                        model_svc,
+                        snapshot,
+                        candidates,
+                        allocation,
+                        request,
+                        allow_hosted=os.getenv("UPSTOX_OWNER_CONSENT") == "1",
                     )
                 finally:
                     model_stop.set()

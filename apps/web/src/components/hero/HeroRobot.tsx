@@ -136,7 +136,7 @@ export function HeroRobot() {
               gap: 16,
               padding: 32,
               background:
-                "radial-gradient(ellipse 50% 50% at 62% 46%, rgba(212, 175, 106, 0.14) 0%, rgba(16, 24, 34, 0.45) 45%, #05070a 80%)",
+                "radial-gradient(ellipse 52% 52% at 50% 48%, rgba(139, 92, 246, 0.22) 0%, rgba(17, 19, 28, 0.72) 50%, #09090b 85%)",
             }}
           >
             <svg
@@ -149,20 +149,20 @@ export function HeroRobot() {
             >
               <defs>
                 <radialGradient id="rl-core-glow" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stopColor="#d4af6a" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#d4af6a" stopOpacity="0" />
+                  <stop offset="0%" stopColor="#8b5cf6" stopOpacity="0.32" />
+                  <stop offset="100%" stopColor="#8b5cf6" stopOpacity="0" />
                 </radialGradient>
               </defs>
               <circle cx="110" cy="110" r="98" fill="url(#rl-core-glow)" />
-              <circle cx="110" cy="110" r="82" stroke="#d4af6a" strokeOpacity="0.25" strokeWidth="1" strokeDasharray="4 6" />
-              <circle cx="110" cy="110" r="60" fill="#0d141d" stroke="#d4af6a" strokeOpacity="0.55" strokeWidth="1.25" />
-              <rect x="74" y="80" width="72" height="50" rx="18" fill="#131c27" stroke="#e6c88a" strokeWidth="1.4" />
-              <circle cx="95" cy="105" r="6.5" fill="#e6c88a" />
-              <circle cx="125" cy="105" r="6.5" fill="#e6c88a" />
-              <path d="M92 145h36" stroke="#d4af6a" strokeWidth="2.5" strokeLinecap="round" strokeOpacity="0.85" />
-              <path d="M110 56v24" stroke="#e6c88a" strokeWidth="1.8" strokeLinecap="round" />
-              <circle cx="110" cy="52" r="4.5" fill="#e6c88a" />
-              <path d="M62 100v12M158 100v12" stroke="#d4af6a" strokeWidth="3" strokeLinecap="round" strokeOpacity="0.7" />
+              <circle cx="110" cy="110" r="82" stroke="#8b5cf6" strokeOpacity="0.28" strokeWidth="1" strokeDasharray="4 6" />
+              <circle cx="110" cy="110" r="60" fill="#111118" stroke="#8b5cf6" strokeOpacity="0.55" strokeWidth="1.25" />
+              <rect x="74" y="80" width="72" height="50" rx="18" fill="#181822" stroke="#a78bfa" strokeWidth="1.4" />
+              <circle cx="95" cy="105" r="6.5" fill="#a78bfa" />
+              <circle cx="125" cy="105" r="6.5" fill="#a78bfa" />
+              <path d="M92 145h36" stroke="#8b5cf6" strokeWidth="2.5" strokeLinecap="round" strokeOpacity="0.85" />
+              <path d="M110 56v24" stroke="#a78bfa" strokeWidth="1.8" strokeLinecap="round" />
+              <circle cx="110" cy="52" r="4.5" fill="#a78bfa" />
+              <path d="M62 100v12M158 100v12" stroke="#8b5cf6" strokeWidth="3" strokeLinecap="round" strokeOpacity="0.7" />
             </svg>
             <span style={{ color: "rgba(235, 231, 222, 0.58)", fontSize: 12.5, letterSpacing: "0.02em" }}>
               {state === "loading"
@@ -185,7 +185,7 @@ export function HeroRobot() {
               width: 6,
               height: 6,
               borderRadius: "50%",
-              background: state === "ready" ? "#2cc598" : state === "loading" ? "#d4af6a" : "#788496",
+              background: state === "ready" ? "#2cc598" : state === "loading" ? "#8b5cf6" : "#788496",
             }}
           />
           <span>
