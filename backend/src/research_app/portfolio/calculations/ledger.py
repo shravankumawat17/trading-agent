@@ -52,6 +52,13 @@ def allocate_capital(
                     fees_inr=fee_per_position_inr,
                 )
             )
+    elif (
+        request.allow_cash
+        and eligible
+        and all(c.score is not None and c.score < Decimal("-0.25") for c in eligible.values())
+    ):
+        # Retaining 100% cash is valid when every eligible candidate has negative composite edge.
+        positions = []
     else:
         remaining = request.capital_inr
         ranked = sorted(eligible.values(), key=lambda c: (c.rank if c.rank is not None else 9999, c.instrument_id))

@@ -135,9 +135,79 @@ def create_app(
             )
         )
 
+    def _is_remote_deployment() -> bool:
+        mode = (os.getenv("APP_DEPLOYMENT_MODE") or os.getenv("RUPEELENS_DEPLOYMENT_MODE") or "").strip().lower()
+        env = (os.getenv("APP_ENV") or "").strip().lower()
+        return (
+            mode == "remote"
+            or env == "production"
+            or any(bool(os.getenv(k)) for k in ("VERCEL", "RAILWAY_ENVIRONMENT", "FLY_APP_NAME", "RENDER"))
+        )
+
+    @app.middleware("http")
+    async def owner_access_boundary(request: Request, call_next):
+        configured_token = (os.getenv("APP_ACCESS_TOKEN") or "").strip()
+        remote_mode = _is_remote_deployment()
+        path = request.url.path
+        if path.startswith("/api/v1/"):
+            if remote_mode and not configured_token:
+                return JSONResponse(
+                    status_code=503,
+                    content=ErrorEnvelope(
+                        code="AUTH_MISCONFIGURED",
+                        message="Remote private deployment requires APP_ACCESS_TOKEN",
+                        request_id=str(uuid4()),
+                        details={"auth_mode": "fail-closed"},
+                    ).model_dump(mode="json"),
+                )
+            if configured_token and path != "/api/v1/auth/session":
+                bearer = request.headers.get("authorization", "")
+                bearer_token = bearer[7:].strip() if bearer.lower().startswith("bearer ") else ""
+                header_token = request.headers.get("x-owner-token", "").strip()
+                cookie_token = (request.cookies.get("rl_access_token") or "").strip()
+                supplied = bearer_token or header_token or cookie_token
+                if supplied != configured_token:
+                    return JSONResponse(
+                        status_code=401,
+                        content=ErrorEnvelope(
+                            code="AUTH_REQUIRED",
+                            message="Owner access token required for private API routes",
+                            request_id=str(uuid4()),
+                            details={"auth_mode": "token-required"},
+                        ).model_dump(mode="json"),
+                    )
+        return await call_next(request)
+
+    @app.post("/api/v1/auth/session")
+    def open_auth_session(payload: dict[str, Any]):
+        configured_token = (os.getenv("APP_ACCESS_TOKEN") or "").strip()
+        if _is_remote_deployment() and not configured_token:
+            raise HTTPException(503, "Remote private deployment requires APP_ACCESS_TOKEN")
+        if not configured_token:
+            return {"authenticated": True, "auth_mode": "owner-local-loopback"}
+        token = str(payload.get("token") or "").strip()
+        if token != configured_token:
+            raise HTTPException(401, "Invalid owner access token")
+        response = JSONResponse({"authenticated": True, "auth_mode": "token-required"})
+        response.set_cookie(
+            key="rl_access_token",
+            value=configured_token,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        return response
+
+    @app.delete("/api/v1/auth/session")
+    def close_auth_session():
+        response = JSONResponse({"authenticated": False})
+        response.delete_cookie(key="rl_access_token", path="/")
+        return response
+
     @app.get("/health")
     def health():
         upstox_st = auth_mgr.status() if os.getenv("DATA_PROVIDER") == "upstox" else None
+        configured_token = (os.getenv("APP_ACCESS_TOKEN") or "").strip()
         return {
             "status": "ok",
             "mode": "integrated_postgres" if pg_service else "synthetic_fixture",
@@ -147,6 +217,8 @@ def create_app(
             "owner_consent": os.getenv("UPSTOX_OWNER_CONSENT") == "1",
             "upstox_status": upstox_st["status"] if upstox_st else None,
             "worker_required": bool(pg_service),
+            "auth_mode": "token-required" if configured_token else "owner-local-loopback",
+            "auth_configured": bool(configured_token),
         }
 
     @app.post("/api/v1/sessions", response_model=Session, status_code=201, responses=ERRORS)

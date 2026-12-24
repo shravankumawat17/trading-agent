@@ -201,10 +201,10 @@ export function SvgFlipCard({
       className={`svg-flip-card ${flipped ? "is-flipped" : ""}`}
       onClick={() => setFlipped((v) => !v)}
       aria-pressed={flipped}
-      aria-label={`${title} — click to flip card`}
+      aria-label={`${title} — ${flipped ? "showing stage details" : "select to view stage details"}`}
     >
       <span className="svg-flip-inner">
-        <span className="svg-flip-face svg-flip-front">
+        <span className="svg-flip-face svg-flip-front" aria-hidden={flipped}>
           <span className="svg-flip-top">
             <span className="svg-flip-step mono">STEP {step}</span>
             <span className="svg-flip-icon" aria-hidden="true">
@@ -213,13 +213,13 @@ export function SvgFlipCard({
           </span>
           <span className="svg-flip-title">{title}</span>
           <span className="svg-flip-summary">{summary}</span>
-          <span className="svg-flip-hint">Hover or click to inspect guarantee ↻</span>
+          <span className="svg-flip-hint">Click or press Enter for stage details ↻</span>
         </span>
 
-        <span className="svg-flip-face svg-flip-back">
+        <span className="svg-flip-face svg-flip-back" aria-hidden={!flipped}>
           <span className="svg-flip-top">
             <span className="svg-flip-step mono" style={{ color: "#c4b5fd" }}>
-              VERIFIED · {step}
+              STAGE · {step}
             </span>
             <span className="svg-flip-icon svg-flip-icon-back" aria-hidden="true">
               <FlipVectorIcon kind={svgKind} />
@@ -232,7 +232,7 @@ export function SvgFlipCard({
             {proofDetail}
           </span>
           <span className="svg-flip-hint" style={{ color: "#c4b5fd" }}>
-            Click to flip back ↺
+            Click to return ↺
           </span>
         </span>
       </span>

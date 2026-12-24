@@ -133,15 +133,15 @@ export function HeroRobot() {
               flexDirection: "column",
               alignItems: "center",
               justifyContent: "center",
-              gap: 16,
-              padding: 32,
+              gap: 14,
+              padding: 28,
               background:
-                "radial-gradient(ellipse 52% 52% at 50% 48%, rgba(139, 92, 246, 0.22) 0%, rgba(17, 19, 28, 0.72) 50%, #09090b 85%)",
+                "radial-gradient(ellipse 68% 68% at 50% 48%, rgba(139, 92, 246, 0.28) 0%, rgba(17, 19, 28, 0.85) 56%, #09090b 90%)",
             }}
           >
             <svg
-              width="210"
-              height="210"
+              width="240"
+              height="240"
               viewBox="0 0 220 220"
               fill="none"
               role="img"
@@ -149,28 +149,28 @@ export function HeroRobot() {
             >
               <defs>
                 <radialGradient id="rl-core-glow" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stopColor="#8b5cf6" stopOpacity="0.32" />
+                  <stop offset="0%" stopColor="#8b5cf6" stopOpacity="0.4" />
                   <stop offset="100%" stopColor="#8b5cf6" stopOpacity="0" />
                 </radialGradient>
               </defs>
-              <circle cx="110" cy="110" r="98" fill="url(#rl-core-glow)" />
-              <circle cx="110" cy="110" r="82" stroke="#8b5cf6" strokeOpacity="0.28" strokeWidth="1" strokeDasharray="4 6" />
-              <circle cx="110" cy="110" r="60" fill="#111118" stroke="#8b5cf6" strokeOpacity="0.55" strokeWidth="1.25" />
-              <rect x="74" y="80" width="72" height="50" rx="18" fill="#181822" stroke="#a78bfa" strokeWidth="1.4" />
+              <circle cx="110" cy="110" r="102" fill="url(#rl-core-glow)" />
+              <circle cx="110" cy="110" r="88" stroke="#8b5cf6" strokeOpacity="0.34" strokeWidth="1.2" strokeDasharray="4 6" />
+              <circle cx="110" cy="110" r="64" fill="#111118" stroke="#8b5cf6" strokeOpacity="0.65" strokeWidth="1.4" />
+              <rect x="74" y="80" width="72" height="50" rx="18" fill="#181822" stroke="#a78bfa" strokeWidth="1.5" />
               <circle cx="95" cy="105" r="6.5" fill="#a78bfa" />
               <circle cx="125" cy="105" r="6.5" fill="#a78bfa" />
-              <path d="M92 145h36" stroke="#8b5cf6" strokeWidth="2.5" strokeLinecap="round" strokeOpacity="0.85" />
+              <path d="M92 145h36" stroke="#8b5cf6" strokeWidth="2.5" strokeLinecap="round" strokeOpacity="0.9" />
               <path d="M110 56v24" stroke="#a78bfa" strokeWidth="1.8" strokeLinecap="round" />
               <circle cx="110" cy="52" r="4.5" fill="#a78bfa" />
-              <path d="M62 100v12M158 100v12" stroke="#8b5cf6" strokeWidth="3" strokeLinecap="round" strokeOpacity="0.7" />
+              <path d="M62 100v12M158 100v12" stroke="#8b5cf6" strokeWidth="3" strokeLinecap="round" strokeOpacity="0.75" />
             </svg>
-            <span style={{ color: "rgba(235, 231, 222, 0.58)", fontSize: 12.5, letterSpacing: "0.02em" }}>
+            <span style={{ color: "rgba(235, 231, 245, 0.72)", fontSize: 13, letterSpacing: "0.02em", textAlign: "center" }}>
               {state === "loading"
                 ? "Initializing interactive 3D studio…"
                 : state === "paused"
                   ? "3D studio paused · static emblem active"
                   : state === "error"
-                    ? "3D scene unavailable (WebGL or network) · static emblem active"
+                    ? "Static emblem active (WebGL or network unavailable)"
                     : "Reduced motion preference active · static emblem shown"}
             </span>
           </div>

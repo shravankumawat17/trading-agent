@@ -1645,6 +1645,58 @@
         "summary": "Asset Series"
       }
     },
+    "/api/v1/auth/session": {
+      "delete": {
+        "operationId": "close_auth_session_api_v1_auth_session_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Close Auth Session"
+      },
+      "post": {
+        "operationId": "open_auth_session_api_v1_auth_session_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Auth Session"
+      }
+    },
     "/api/v1/evidence/{evidence_id}": {
       "get": {
         "operationId": "evidence_api_v1_evidence__evidence_id__get",

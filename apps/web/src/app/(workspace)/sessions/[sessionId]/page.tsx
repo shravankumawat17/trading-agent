@@ -1,5 +1,7 @@
 "use client";
 
+import { AnimatePresence } from "motion/react";
+import * as m from "motion/react-m";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -195,7 +197,22 @@ export default function SessionPage() {
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedPrompt[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [chatPending, setChatPending] = useState(false);
+  const [inspectedEvidence, setInspectedEvidence] = useState<{
+    id: string;
+    loading: boolean;
+    error: string | null;
+    data: {
+      evidence_id: string;
+      source_id: string;
+      artifact_id: string;
+      digest: string;
+      locator: string;
+      retrieved_at: string;
+      rights?: { local_model?: boolean; hosted_model?: boolean; export?: boolean };
+    } | null;
+  } | null>(null);
   const autochatRanRef = useRef(false);
+  const evidenceTriggerRef = useRef<HTMLElement | null>(null);
   const timersRef = useRef<number[]>([]);
   const queueRef = useRef<QueuedPrompt[]>([]);
   const runningRef = useRef(false);
@@ -417,6 +434,46 @@ export default function SessionPage() {
     },
     [activeRun?.id, loadSession, sessionId],
   );
+
+  const closeEvidenceModal = useCallback(() => {
+    setInspectedEvidence(null);
+    window.setTimeout(() => evidenceTriggerRef.current?.focus(), 0);
+  }, []);
+
+  const inspectEvidence = async (evId: string, trigger?: HTMLElement | null) => {
+    if (trigger) evidenceTriggerRef.current = trigger;
+    setInspectedEvidence({ id: evId, loading: true, error: null, data: null });
+    try {
+      const res = await fetch(`/api/v1/evidence/${encodeURIComponent(evId)}`, { cache: "no-store" });
+      if (!res.ok) {
+        setInspectedEvidence({
+          id: evId,
+          loading: false,
+          error: `Evidence record not found (HTTP ${res.status}).`,
+          data: null,
+        });
+        return;
+      }
+      const data = await res.json();
+      setInspectedEvidence({ id: evId, loading: false, error: null, data });
+    } catch (err) {
+      setInspectedEvidence({
+        id: evId,
+        loading: false,
+        error: err instanceof Error ? err.message : "Failed to load evidence record.",
+        data: null,
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!inspectedEvidence) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeEvidenceModal();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [closeEvidenceModal, inspectedEvidence]);
 
   useEffect(() => {
     if (mode !== "live" || autochatRanRef.current || typeof window === "undefined") return;
@@ -769,23 +826,17 @@ export default function SessionPage() {
                           <span>Open Run Report</span>
                         </Link>
                       )}
-                      {(m.evidenceIds ?? []).map((evId) => {
-                        const idMatch = evId.match(/\(([^)]+)\)$/);
-                        const targetAsset = idMatch ? idMatch[1] : evId.includes(":") ? evId : "EQ-A";
-                        return (
-                          <Link
-                            key={evId}
-                            href={
-                              m.runId
-                                ? `/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(m.runId)}#evidence`
-                                : `/assets/${encodeURIComponent(targetAsset)}`
-                            }
-                            className="citation-chip mono"
-                          >
-                            {evId}
-                          </Link>
-                        );
-                      })}
+                      {(m.evidenceIds ?? []).map((evId) => (
+                        <button
+                          key={evId}
+                          type="button"
+                          className="citation-chip mono"
+                          onClick={(e) => inspectEvidence(evId, e.currentTarget)}
+                          title="Inspect persisted source evidence record"
+                        >
+                          {evId}
+                        </button>
+                      ))}
                       <button
                         type="button"
                         className="citation-chip"
@@ -880,6 +931,82 @@ export default function SessionPage() {
 
           <div ref={endRef} />
         </div>
+
+        <AnimatePresence>
+          {inspectedEvidence && (
+            <m.div
+              key="evidence-dialog-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Evidence record inspector"
+              style={{
+                position: "fixed",
+                inset: 0,
+                background: "rgba(9, 9, 13, 0.45)",
+                zIndex: 140,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: 20,
+              }}
+            >
+              <m.div
+                initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                className="card stack"
+                style={{ maxWidth: 540, width: "100%", padding: 22 }}
+              >
+                <div className="row-between">
+                  <strong style={{ fontSize: 15 }}>Source Evidence Record</strong>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={closeEvidenceModal}
+                  >
+                    Close (Esc)
+                  </button>
+                </div>
+                {inspectedEvidence.loading ? (
+                  <p className="small muted">Loading evidence metadata…</p>
+                ) : inspectedEvidence.error ? (
+                  <div className="banner banner-negative" role="alert">
+                    <span>{inspectedEvidence.error}</span>
+                  </div>
+                ) : inspectedEvidence.data ? (
+                  <div className="stack small" style={{ gap: 8 }}>
+                    <div>
+                      <strong>Evidence ID:</strong> <span className="mono">{inspectedEvidence.data.evidence_id}</span>
+                    </div>
+                    <div>
+                      <strong>Source:</strong> <span className="mono">{inspectedEvidence.data.source_id}</span>
+                    </div>
+                    <div>
+                      <strong>Retrieved At:</strong> {formatTimestamp(inspectedEvidence.data.retrieved_at)}
+                    </div>
+                    <div>
+                      <strong>Locator:</strong> <span className="mono" style={{ wordBreak: "break-all" }}>{inspectedEvidence.data.locator}</span>
+                    </div>
+                    <div>
+                      <strong>Digest:</strong> <span className="mono">{inspectedEvidence.data.digest}</span>
+                    </div>
+                    {inspectedEvidence.data.rights && (
+                      <div>
+                        <strong>Rights:</strong>{" "}
+                        <span className="mono">
+                          local_model={String(inspectedEvidence.data.rights.local_model)} · hosted_model={String(inspectedEvidence.data.rights.hosted_model)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+              </m.div>
+            </m.div>
+          )}
+        </AnimatePresence>
 
         {/* Sticky Floating Composer Dock — never disabled during active runs */}
         <div className="chat-composer-dock">

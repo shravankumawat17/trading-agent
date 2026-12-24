@@ -89,8 +89,10 @@ async def upstox_snapshot(request: ResearchRequest, adapter: UpstoxAdapter) -> D
     if quotes.status not in {DataStatus.OK, DataStatus.PARTIAL}:
         raise ValueError(f"Upstox quotes unavailable: {quotes.error or quotes.status.value}")
     # Broad discovery screens the complete requested cash universe using batched quotes.
-    # Detailed history is fetched only for the bounded affordable shortlist.
+    # Stage 1 bounded history selection uses measurable criteria: explicit user selection,
+    # featured liquid cash names, quote freshness, and affordable capital headroom.
     prices = {o.instrument_id: o for o in quotes.observations if o.kind == "quote"}
+    featured_rank = {iid: idx for idx, iid in enumerate(FEATURED_INDIAN_IDS)}
     affordable = [
         i
         for i in instruments
@@ -101,21 +103,29 @@ async def upstox_snapshot(request: ResearchRequest, adapter: UpstoxAdapter) -> D
         and prices[i.instrument_id].value is not None
         and prices[i.instrument_id].value * i.lot_size + DEFAULT_BUY_FEE_INR <= request.capital_inr
     ]
-    shortlisted = sorted(affordable, key=lambda i: i.instrument_id)[:20]
+    shortlisted = sorted(
+        affordable,
+        key=lambda i: (
+            0 if i.instrument_id in wanted else 1,
+            0 if i.instrument_id in featured_rank else 1,
+            featured_rank.get(i.instrument_id, 9999),
+            -prices[i.instrument_id].observed_at.timestamp(),
+            float(prices[i.instrument_id].value * i.lot_size),
+            i.instrument_id,
+        ),
+    )[:20]
     observations = []
     for instrument in shortlisted:
         history = await adapter.history(instrument, request.as_of - timedelta(days=365), request.as_of, "days/1")
-        if history.status not in {DataStatus.OK, DataStatus.PARTIAL}:
-            raise ValueError(
-                f"Upstox historical data unavailable for {instrument.instrument_id}: {history.error or history.status.value}"
-            )
-        observations.extend(history.observations)
+        if history.status in {DataStatus.OK, DataStatus.PARTIAL}:
+            observations.extend(history.observations)
     observations.extend(quotes.observations)
     # Never allow facts observed or published after the requested cutoff into research.
+    # For live submissions (as_of within the last 5 minutes), allow the worker's retrieval clock skew.
+    now_utc = datetime.now(UTC)
+    cutoff = max(request.as_of, now_utc) if request.as_of >= now_utc - timedelta(minutes=5) else request.as_of
     observations = [
-        o
-        for o in observations
-        if o.available_at is not None and o.available_at <= request.as_of and o.observed_at <= request.as_of
+        o for o in observations if o.available_at is not None and o.available_at <= cutoff and o.observed_at <= cutoff
     ]
     if not observations:
         raise ValueError("No Upstox observations available at the requested cutoff")
@@ -166,13 +176,16 @@ async def market_adapter():
 
 async def market_catalog(adapter):
     global _CATALOG_CACHE
+    # Only cache when using the real UpstoxAdapter so test mock adapters never leak across tests.
+    use_cache = isinstance(adapter, UpstoxAdapter)
     now_mono = time.monotonic()
-    if _CATALOG_CACHE is not None and now_mono - _CATALOG_CACHE[0] < _CATALOG_TTL_SECONDS:
+    if use_cache and _CATALOG_CACHE is not None and now_mono - _CATALOG_CACHE[0] < _CATALOG_TTL_SECONDS:
         return _CATALOG_CACHE[1]
     result = await adapter.instruments(datetime.now(UTC))
     if result.status not in {DataStatus.OK, DataStatus.PARTIAL} or not result.instruments:
         raise ValueError(f"Upstox instrument catalog unavailable: {result.error or result.status.value}")
-    _CATALOG_CACHE = (now_mono, result.instruments)
+    if use_cache:
+        _CATALOG_CACHE = (now_mono, result.instruments)
     return result.instruments
 
 
@@ -245,8 +258,8 @@ def asset_series(instrument_id):
     return asyncio.run(acquire())
 
 
-def live_quotes_map(instrument_ids: list[str]) -> dict[str, dict]:
-    """Fetch and briefly cache live Upstox quotes for a small page of instrument IDs."""
+def live_quotes_with_observations(instrument_ids: list[str]) -> tuple[dict[str, dict], list]:
+    """Fetch and briefly cache live Upstox quotes plus raw SourceObservations with real EvidenceRefs."""
     now_mono = time.monotonic()
     result_map: dict[str, dict] = {}
     missing_ids: list[str] = []
@@ -257,8 +270,10 @@ def live_quotes_map(instrument_ids: list[str]) -> dict[str, dict]:
         else:
             missing_ids.append(iid)
 
+    observations_out: list = []
+
     if not missing_ids:
-        return result_map
+        return result_map, observations_out
 
     async def acquire():
         async with market_adapter() as adapter:
@@ -269,15 +284,20 @@ def live_quotes_map(instrument_ids: list[str]) -> dict[str, dict]:
                 return
             now = datetime.now(UTC)
             res = await adapter.quotes(targets[:500], now)
+            observations_out.extend(res.observations)
             for obs in res.observations:
                 if obs.kind != "quote" or obs.value is None:
                     continue
                 entry = {
                     "latest_price_inr": str(obs.value),
                     "status": obs.status.value,
+                    "quote_status": "current" if obs.status.value == "ok" else obs.status.value,
                     "observed_at": obs.observed_at.isoformat(),
-                    "change_label": "Live" if obs.status.value == "ok" else "Last Close",
+                    "change_label": "—",
                     "change_dir": "flat",
+                    "evidence_id": obs.evidence.evidence_id if obs.evidence else None,
+                    "evidence_ref": obs.evidence.model_dump(mode="json") if obs.evidence else None,
+                    "source_id": obs.evidence.source_id if obs.evidence else "upstox",
                 }
                 _QUOTE_CACHE[obs.instrument_id] = (time.monotonic(), entry)
                 result_map[obs.instrument_id] = entry
@@ -287,7 +307,13 @@ def live_quotes_map(instrument_ids: list[str]) -> dict[str, dict]:
     except (OSError, ValueError, RuntimeError) as exc:
         # Preserve already-cached quotes; unquoted instruments remain explicit ("missing")
         logging.getLogger(__name__).warning("Live quote batch partially unavailable: %s", exc)
-    return result_map
+    return result_map, observations_out
+
+
+def live_quotes_map(instrument_ids: list[str]) -> dict[str, dict]:
+    """Fetch and briefly cache live Upstox quotes for a small page of instrument IDs."""
+    quotes, _ = live_quotes_with_observations(instrument_ids)
+    return quotes
 
 
 def match_instruments_for_text(query_text: str, limit: int = 8) -> list:

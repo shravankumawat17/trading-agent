@@ -11,6 +11,7 @@ import hashlib
 import os
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -262,11 +263,11 @@ class IntegratedService:
                 .on_conflict_do_nothing()
             )
 
-    def save_evidence_for_snapshot(self, run_id: str, observations: list[Any]) -> None:
-        with self.engine.begin() as conn:
+    def save_evidence_for_snapshot(self, run_id: str, observations: list[Any], *, conn: Any = None) -> None:
+        def _write(c: Any) -> None:
             for obs in observations:
                 ev = obs.evidence
-                conn.execute(
+                c.execute(
                     pg_insert(evidence_records)
                     .values(
                         evidence_id=f"{run_id}:{ev.evidence_id}",
@@ -285,9 +286,17 @@ class IntegratedService:
                     .on_conflict_do_nothing()
                 )
 
-    def put_stage_artifact(self, run_id: str, artifact_key: str, payload: dict[str, Any], now: datetime) -> None:
-        with self.engine.begin() as conn:
-            conn.execute(
+        if conn is not None:
+            _write(conn)
+            return
+        with self.engine.begin() as tx_conn:
+            _write(tx_conn)
+
+    def put_stage_artifact(
+        self, run_id: str, artifact_key: str, payload: dict[str, Any], now: datetime, *, conn: Any = None
+    ) -> None:
+        def _write(c: Any) -> None:
+            c.execute(
                 pg_insert(stage_artifacts)
                 .values(
                     run_id=run_id,
@@ -302,6 +311,36 @@ class IntegratedService:
                     set_={"payload_json": payload, "updated_at": now},
                 )
             )
+
+        if conn is not None:
+            _write(conn)
+            return
+        with self.engine.begin() as tx_conn:
+            _write(tx_conn)
+
+    def commit_stage_result(
+        self,
+        lease: Any,
+        *,
+        now: datetime,
+        artifact_key: str,
+        artifact_payload: dict[str, Any],
+        result_artifact_id: str,
+        observations: list[Any] | None = None,
+        actual_usage: Any = None,
+    ) -> None:
+        """Atomically enforce lease fence, complete task, and persist evidence/stage artifacts."""
+        with self.engine.begin() as conn:
+            self.queue.complete_task_in_tx(
+                conn,
+                lease,
+                now=now,
+                result_artifact_id=result_artifact_id,
+                actual_usage=actual_usage,
+            )
+            if observations:
+                self.save_evidence_for_snapshot(lease.run_id, observations, conn=conn)
+            self.put_stage_artifact(lease.run_id, artifact_key, artifact_payload, now, conn=conn)
 
     def get_stage_artifact(self, run_id: str, artifact_key: str) -> dict[str, Any] | None:
         with self.engine.connect() as conn:
@@ -635,17 +674,41 @@ class IntegratedService:
             )
         return mid
 
+    def _chat_evidence_dir(self) -> Path:
+        root = Path(os.getenv("CHAT_EVIDENCE_DIR", ".local/evidence"))
+        root.mkdir(parents=True, exist_ok=True)
+        return root
+
+    def _save_chat_evidence(self, ev: EvidenceRef) -> None:
+        safe_id = ev.evidence_id.replace("/", "_").replace(":", "_")
+        path = self._chat_evidence_dir() / f"{safe_id}.json"
+        path.write_text(ev.model_dump_json(indent=2), encoding="utf8")
+
+    def _load_chat_evidence(self, evidence_id: str) -> EvidenceRef | None:
+        safe_id = evidence_id.replace("/", "_").replace(":", "_")
+        path = self._chat_evidence_dir() / f"{safe_id}.json"
+        if not path.is_file():
+            return None
+        return EvidenceRef.model_validate_json(path.read_text(encoding="utf8"))
+
     def chat_with_assistant(
         self,
         session_id: str,
         user_text: str,
         parent_run_id: str | None = None,
     ) -> dict[str, Any]:
-        """Direct conversational AI turn grounded in real Upstox market data (no unnecessary subagents)."""
+        """Direct conversational AI turn grounded in market data and strict data-rights routing."""
         if self.get_session(session_id) is None:
             raise KeyError("Session not found")
 
-        from research_app.models.gateway import ModelGatewayError, gateway_from_environment
+        from research_app.contracts import Rights
+        from research_app.models.gateway import (
+            LocalModelGateway,
+            ModelGatewayError,
+            NvidiaModelGateway,
+            evidence_gateway,
+            gateway_from_environment,
+        )
 
         now = utc_now()
         user_msg_id = self.append_message(
@@ -658,32 +721,50 @@ class IntegratedService:
             now=now,
         )
 
-        # Gather real live Indian stock quotes relevant to the user's question
+        # Gather real live Indian stock quotes relevant to the user's question + real EvidenceRefs
         live = self._data_provider() == "upstox"
-        lookups: list[str] = []
+        persisted_evidence_ids: list[str] = []
+        evidence_refs: list[EvidenceRef] = []
         quote_lookups: list[dict[str, Any]] = []
         market_lines: list[str] = []
         if live:
             try:
-                from .market_data import live_quotes_map, match_instruments_for_text
+                from .market_data import live_quotes_with_observations, match_instruments_for_text
 
                 matched = match_instruments_for_text(user_text, limit=8)
-                quotes = live_quotes_map([m.instrument_id for m in matched])
+                quotes, raw_observations = live_quotes_with_observations([m.instrument_id for m in matched])
+                if parent_run_id and raw_observations:
+                    self.save_evidence_for_snapshot(parent_run_id, raw_observations)
+                for obs in raw_observations:
+                    if obs.evidence:
+                        self._save_chat_evidence(obs.evidence)
+                        evidence_refs.append(obs.evidence)
+                        persisted_evidence_ids.append(obs.evidence.evidence_id)
                 for m in matched:
                     q = quotes.get(m.instrument_id)
-                    lookups.append(f"{m.name} ({m.instrument_id})")
                     if q and q.get("latest_price_inr"):
+                        ev_id = q.get("evidence_id")
+                        if q.get("evidence_ref"):
+                            cached_ev = EvidenceRef.model_validate(q["evidence_ref"])
+                            self._save_chat_evidence(cached_ev)
+                            if cached_ev not in evidence_refs:
+                                evidence_refs.append(cached_ev)
+                        if ev_id and ev_id not in persisted_evidence_ids:
+                            persisted_evidence_ids.append(ev_id)
                         quote_lookups.append(
                             {
                                 "instrument_id": m.instrument_id,
                                 "symbol": m.symbol or m.name,
                                 "name": m.name,
                                 "price_inr": q["latest_price_inr"],
+                                "quote_status": q.get("quote_status", q.get("status", "current")),
+                                "observed_at": q.get("observed_at"),
+                                "evidence_id": ev_id,
                             }
                         )
                         market_lines.append(
                             f"- {m.symbol or m.name} ({m.name}) [{m.instrument_id}]: INR {q['latest_price_inr']} "
-                            f"({q.get('change_label', 'Live')}), Observed {q.get('observed_at')}"
+                            f"(status={q.get('quote_status', 'current')}, observed={q.get('observed_at')}, evidence={ev_id or 'none'})"
                         )
                     else:
                         market_lines.append(f"- {m.symbol or m.name} ({m.name}) [{m.instrument_id}]: quote unavailable")
@@ -691,43 +772,112 @@ class IntegratedService:
                 market_lines.append(f"- Live Upstox lookup note: {exc}")
         else:
             for ident, price, active, atype in FIXTURE_INSTRUMENTS[:5]:
-                lookups.append(ident)
-                quote_lookups.append({"instrument_id": ident, "symbol": ident, "name": ident, "price_inr": str(price)})
-                market_lines.append(f"- {ident} ({atype.value}): INR {price} (active={active}, synthetic)")
+                ev_id = f"synthetic-{ident}"
+                ev = EvidenceRef(
+                    evidence_id=ev_id,
+                    source_id="synthetic",
+                    artifact_id=f"fixture:{ident}",
+                    digest="synthetic-g0-fixture",
+                    locator=f"fixture://{ident}",
+                    retrieved_at=now,
+                    rights=Rights(
+                        source_id="synthetic",
+                        local_model=True,
+                        hosted_model=True,
+                        export=True,
+                    ),
+                )
+                self._save_chat_evidence(ev)
+                evidence_refs.append(ev)
+                persisted_evidence_ids.append(ev_id)
+                quote_lookups.append(
+                    {
+                        "instrument_id": ident,
+                        "symbol": ident,
+                        "name": ident,
+                        "price_inr": str(price),
+                        "quote_status": "synthetic",
+                        "observed_at": now.isoformat(),
+                        "evidence_id": ev_id,
+                    }
+                )
+                market_lines.append(
+                    f"- {ident} ({atype.value}): INR {price} (active={active}, synthetic, evidence={ev_id})"
+                )
 
         history = self.list_messages(session_id)[-8:]
-        history_text = "\n".join(f"{m['role'].upper()}: {m['text']}" for m in history[:-1])
+        prior_turns = history[:-1]
+        history_text = "\n".join(f"{m['role'].upper()}: {m['text']}" for m in prior_turns)
 
         report_context = ""
+        has_private_context = bool(prior_turns)
         if parent_run_id:
             rep = self.get_report(parent_run_id, version=1)
             if rep:
+                has_private_context = True
                 report_context = f"\nPinned Research Run ({parent_run_id}, outcome={rep.outcome}): " + ", ".join(
                     f"{c.instrument_id}={c.status}({c.reason_code}, INR {c.price_inr})" for c in rep.candidates[:10]
                 )
 
+        # Shared data-rights policy: never send Upstox-restricted data or private context to hosted NVIDIA
+        configured_gateway = gateway_from_environment()
+        try:
+            selected_gateway = evidence_gateway(configured_gateway, evidence_refs)
+            if isinstance(selected_gateway, NvidiaModelGateway) and (live or has_private_context):
+                selected_gateway = LocalModelGateway()
+        except ModelGatewayError as exc:
+            selected_gateway = None
+            rights_error = str(exc)
+        else:
+            rights_error = None
+
         prompt = (
             "You are RupeeLens, an evidence-first Indian stock market research assistant. "
-            "Use the real INR market data below to guide the user clearly on stock selection, affordability, "
+            "Use the INR market data below to guide the user clearly on stock selection, affordability, "
             "capital allocation, pros/cons, and key risks. Never invent prices, never promise guaranteed profits, "
             "and remind the user that final order execution happens on their external broker.\n\n"
-            f"Live Market Data:\n{chr(10).join(market_lines)}\n"
+            f"Market Data:\n{chr(10).join(market_lines)}\n"
             f"{report_context}\n"
             f"{('Recent Conversation:' + chr(10) + history_text + chr(10)) if history_text else ''}"
             f"User Question: {user_text}"
         )
 
-        gateway = gateway_from_environment()
-        try:
-            model_res, usage = gateway.generate(prompt)
-            reply_text = model_res.summary.strip()
-            reply_status = "completed"
-            is_synth = bool(model_res.synthetic)
-        except ModelGatewayError as exc:
-            reply_text = f"AI model call failed ({exc}). Market data checked:\n" + "\n".join(market_lines)
+        if selected_gateway is None:
+            reply_text = (
+                f"Data-rights policy blocked model inference ({rights_error}). Verified market data:\n"
+                + "\n".join(market_lines)
+            )
             reply_status = "error"
-            is_synth = True
+            is_synth = not live
             usage = None
+            actual_provider = "policy-blocked"
+            actual_model = ""
+        else:
+            try:
+                model_res, usage = selected_gateway.generate(prompt)
+                reply_text = model_res.summary.strip()
+                reply_status = "completed"
+                is_synth = bool(model_res.synthetic)
+                actual_provider = usage.provider
+                actual_model = usage.model
+            except ModelGatewayError as exc:
+                actual_provider = (
+                    "ollama-local"
+                    if isinstance(selected_gateway, LocalModelGateway)
+                    else os.getenv("MODEL_PROVIDER", "fake")
+                )
+                actual_model = (
+                    os.getenv("LOCAL_RESEARCH_MODEL", "qwen3.5:2b")
+                    if isinstance(selected_gateway, LocalModelGateway)
+                    else os.getenv("NVIDIA_MODEL", "")
+                )
+                reply_text = (
+                    f"Data-only summary (local model '{actual_model}' unavailable; hosted inference blocked by data-rights policy: {exc}):\n"
+                    + "\n".join(market_lines)
+                )
+                reply_status = "data_only"
+                is_synth = not live
+                usage = None
 
         asst_now = utc_now()
         asst_msg_id = self.append_message(
@@ -735,7 +885,7 @@ class IntegratedService:
             role="assistant",
             text=reply_text,
             child_run_id=parent_run_id,
-            evidence_ids=lookups[:6],
+            evidence_ids=persisted_evidence_ids[:6],
             status=reply_status,
             synthetic=is_synth,
             now=asst_now,
@@ -745,10 +895,11 @@ class IntegratedService:
             "assistant_message_id": asst_msg_id,
             "text": reply_text,
             "status": reply_status,
-            "provider": usage.provider if usage else os.getenv("MODEL_PROVIDER", "fake"),
-            "model": usage.model if usage else os.getenv("NVIDIA_MODEL", ""),
+            "provider": actual_provider,
+            "model": actual_model,
             "tokens": usage.tokens if usage else 0,
             "lookups": quote_lookups,
+            "evidence_ids": persisted_evidence_ids[:6],
             "synthetic": is_synth,
         }
 
@@ -770,7 +921,7 @@ class IntegratedService:
                 .one_or_none()
             )
         if row is None:
-            return None
+            return self._load_chat_evidence(evidence_id)
         ev_id = str(row["evidence_id"]).split(":", 1)[-1]
         return EvidenceRef(
             evidence_id=ev_id,
@@ -861,12 +1012,15 @@ class IntegratedService:
                             **i.model_dump(mode="json"),
                             "latest_price_inr": qinfo.get("latest_price_inr"),
                             "status": qinfo.get("status", "missing"),
+                            "quote_status": qinfo.get("quote_status", "missing"),
                             "change_label": qinfo.get("change_label", "—"),
                             "change_dir": qinfo.get("change_dir", "flat"),
-                            "volume": qinfo.get("volume"),
-                            "high": qinfo.get("high"),
-                            "low": qinfo.get("low"),
-                            "as_of": qinfo.get("observed_at", utc_now().isoformat()),
+                            "volume": None,
+                            "high": None,
+                            "low": None,
+                            "as_of": qinfo.get("observed_at"),
+                            "evidence_id": qinfo.get("evidence_id"),
+                            "source_id": qinfo.get("source_id", "upstox"),
                             "synthetic": False,
                         }
                     )

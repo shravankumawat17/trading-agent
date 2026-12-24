@@ -431,6 +431,37 @@ def _decode_instrument_rows(payload: bytes | str | list[dict[str, Any]]) -> list
     return rows
 
 
+_NON_EQUITY_INSTRUMENT_TYPES = frozenset(
+    {
+        "F",
+        "G",
+        "SG",
+        "GS",
+        "TB",
+        "GB",
+        "IV",
+        "P",
+        "DEBT",
+        "BOND",
+        "NCD",
+        "WARRANT",
+        "PREF",
+    }
+)
+
+
+def _is_non_equity_debt_row(raw: dict[str, Any]) -> bool:
+    """Exclude NCDs, SDLs, G-Secs, T-Bills, SGBs, InvITs and fixed-income rows from cash equities."""
+    instrument_type = str(raw.get("instrument_type") or "").strip().upper()
+    if instrument_type in _NON_EQUITY_INSTRUMENT_TYPES:
+        return True
+    # Upstox marks NSE NCD/bond series as N0..N9, NA..NZ
+    if len(instrument_type) == 2 and instrument_type.startswith("N"):
+        return True
+    name_upper = str(raw.get("name") or "").upper()
+    return "GOI STRIPS" in name_upper or "TBILL" in name_upper or "T-BILL" in name_upper
+
+
 def _classify_upstox_asset_type(raw: dict[str, Any], commodity_symbols: set[str]) -> AssetType:
     name_upper = str(raw.get("name", "")).upper()
     symbol_upper = str(raw.get("trading_symbol", "")).strip().upper()
@@ -557,6 +588,9 @@ def parse_upstox_instrument_file(
                     InstrumentIssue(locator, "UNKNOWN_ASSET_TYPE", f"override {override!r} is not a valid asset type")
                 )
                 continue
+        elif _is_non_equity_debt_row(row):
+            skipped += 1
+            continue
         else:
             asset_type = _classify_upstox_asset_type(row, commodity)
         if asset_type in _FUND_TYPES:

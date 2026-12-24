@@ -239,7 +239,7 @@ export default function AssetWorkspacePage() {
               [
                 ["overview", "Price / NAV Chart"],
                 ["metrics", "Metrics & Thesis"],
-                ["peers", `Peer Comparison (${peers.length})`],
+                ["peers", `Same-Category Examples (${peers.length})`],
                 ["evidence", "Evidence & Rights"],
               ] as Array<[TabId, string]>
             ).map(([id, label]) => (
@@ -262,6 +262,11 @@ export default function AssetWorkspacePage() {
                 <div className="banner banner-negative" role="alert">
                   <strong>Unable to load series</strong>
                   <span>{error}</span>
+                  <div style={{ marginTop: 8 }}>
+                    <Link href="/workspace" className="btn btn-sm">
+                      Back to Market Overview
+                    </Link>
+                  </div>
                 </div>
               ) : series ? (
                 <>

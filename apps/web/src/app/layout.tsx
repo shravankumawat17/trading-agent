@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import { AppShell } from "@/components/layout/AppShell";
+import { MotionProvider } from "@/components/motion/MotionProvider";
 import { WorkspaceProvider } from "@/lib/workspace-context";
 import "./globals.css";
 
@@ -37,9 +38,11 @@ export default function RootLayout({
         <script src="/theme-init.js" />
       </head>
       <body>
-        <WorkspaceProvider>
-          <AppShell>{children}</AppShell>
-        </WorkspaceProvider>
+        <MotionProvider>
+          <WorkspaceProvider>
+            <AppShell>{children}</AppShell>
+          </WorkspaceProvider>
+        </MotionProvider>
       </body>
     </html>
   );

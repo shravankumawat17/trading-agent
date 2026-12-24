@@ -117,9 +117,9 @@ class LocalModelGateway:
                     "messages": [{"role": "user", "content": prompt}],
                     "stream": False,
                     "think": False,
-                    "options": {"num_predict": 512},
+                    "options": {"num_predict": 256},
                 },
-                timeout=180.0,
+                timeout=22.0,
             )
             response.raise_for_status()
             payload = response.json()

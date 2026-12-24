@@ -60,27 +60,43 @@ npm ci
 Set-Location ../..
 ```
 
-### 2. Start the integrated backend (synthetic fixture + QUANT ledger)
+### 2. Verified <3-Minute Fixture Demo (PostgreSQL + FastAPI + Worker + Next.js)
 
+> **Data Mode:** `SYNTHETIC / FIXTURE MODE` (`DATA_PROVIDER=synthetic`, `MODEL_PROVIDER=fake`). No live market calls, paid inference, or brokerage orders occur.
+
+1. Start local PostgreSQL and migrate an isolated database:
 ```powershell
-$env:SEED_GOLDEN_FIXTURE="1"
-$env:MODEL_PROVIDER="fake"
+.\infra\postgres-local.ps1 -Action Start -Port 55432
+$env:PGPASSWORD = (Get-Content -LiteralPath ".local/postgres-test-binary/password.txt" -Raw).Trim()
+$env:DATABASE_URL = "postgresql+psycopg://research_test@127.0.0.1:55432/postgres"
+uv run --project backend alembic -c backend/alembic.ini upgrade head
+```
+
+2. Terminal A — Start the FastAPI server (`http://127.0.0.1:8000`):
+```powershell
+$env:SEED_GOLDEN_FIXTURE="1"; $env:DATA_PROVIDER="synthetic"; $env:MODEL_PROVIDER="fake"; $env:UPSTOX_ENV_FILE=".nonexistent.env"
+$env:PYTHONPATH="backend/src"
 uv run --project backend uvicorn research_app.api:app --host 127.0.0.1 --port 8000
 ```
 
-Endpoints: `http://127.0.0.1:8000/health`, `/docs`, `/openapi.json`.
-
-### 3. Start the frontend
-
+3. Terminal B — Start the durable worker (`research_app.runtime.worker`):
 ```powershell
+$env:DATA_PROVIDER="synthetic"; $env:MODEL_PROVIDER="fake"; $env:UPSTOX_ENV_FILE=".nonexistent.env"; $env:PYTHONPATH="backend/src"
+uv run --project backend python -m research_app.runtime.worker --poll-interval 0.2
+```
+
+4. Terminal C — Start the frontend (`http://127.0.0.1:3001`):
+```powershell
+$env:BACKEND_URL="http://127.0.0.1:8000"
 Set-Location apps/web
 npm run build
 npx next start --hostname 127.0.0.1 --port 3001
 ```
 
-Open `http://127.0.0.1:3001`:
-- **Standalone Demo mode (default):** Runs offline with zero console errors using canonical G0 fixtures.
-- **Connected backend mode:** Go to **Settings → Data & Demo Mode → Auto-detect API**. The topbar badge switches to **`Fixture API · Synthetic`**.
+5. Walkthrough (<3 minutes):
+   - Open `http://127.0.0.1:3001/research` → select **Structured Allocation Scan** → enter **₹5,000**, **1 month**, **Equities** → submit.
+   - Follow progress to **Complete (`PUBLISH`)** → inspect the 4-question summary, rank #1 vs #2, click an `ev:...` chip in the **Evidence Inspector**, and open **EQ-A** in the Asset Explorer.
+   - Open **Portfolio** (`http://127.0.0.1:3001/portfolio`) to inspect the tracked mark (`₹925.00`) and FIFO P&L (`₹3,700.00` market value / `₹3,630.00` cost basis / `+₹70.00` unrealized).
 
 ---
 

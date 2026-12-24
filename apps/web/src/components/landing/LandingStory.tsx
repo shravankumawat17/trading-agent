@@ -8,7 +8,6 @@ import {
   BlurTextReveal,
   ClickSparkLayer,
   MarketTickerMarquee,
-  RollingNumber,
   ShinyBadge,
   SplitTextReveal,
   SvgFlipCard,
@@ -35,7 +34,7 @@ const CAPABILITY_PILLARS: CapabilityPillar[] = [
   {
     title: "Live NSE & BSE Market Explorer",
     summary:
-      "Browse 22,941+ Indian equities with real-time Upstox quotes, historical OHLC candlesticks, volume bars, and instant ISIN/symbol search.",
+      "Browse supported Indian cash equities and ETFs with Upstox quotes, daily OHLC candlestick charts, volume bars, and instant ISIN or symbol search.",
     href: "/workspace",
     cta: "Open Market Dashboard",
     icon: "chart",
@@ -43,7 +42,7 @@ const CAPABILITY_PILLARS: CapabilityPillar[] = [
   {
     title: "Grounded AI Research Copilot",
     summary:
-      "Ask natural-language questions about any Indian stock or ETF. Replies pull live market quotes first and cite exact prices, timestamps, and risks.",
+      "Ask natural-language questions about Indian stocks and ETFs. Replies pull market observations first and cite persisted evidence records.",
     href: "/research",
     cta: "Launch AI Research",
     icon: "message",
@@ -51,7 +50,7 @@ const CAPABILITY_PILLARS: CapabilityPillar[] = [
   {
     title: "INR Capital Split & Portfolio Ledger",
     summary:
-      "Plan deterministic whole-share allocations in INR with explicit residual cash, brokerage-free manual ledger tracking, and dated mark-to-market valuation.",
+      "Plan deterministic whole-share allocations in INR with explicit residual cash, manual ledger tracking, and dated mark-to-market valuation.",
     href: "/portfolio",
     cta: "View Portfolio Ledger",
     icon: "wallet",
@@ -68,42 +67,42 @@ const WORKFLOW_STEPS: Array<{
 }> = [
   {
     step: "01",
-    title: "Live Market Discovery",
+    title: "Market Snapshot & Eligibility",
     summary:
-      "Filter NSE and BSE instruments by symbol, exchange, or price action. Featured bluechips load with live ₹ quotes on page 1.",
-    proofTitle: "22,941+ Canonical Identities",
+      "Filter NSE and BSE cash equities and ETFs by symbol or exchange. Non-equity debt rows are excluded from equity rankings.",
+    proofTitle: "Bounded Snapshot Scope",
     proofDetail:
-      "Server-ranked symbol search + batched Upstox quotes with explicit freshness timestamps and zero fabricated ticks.",
+      "Acquires quotes and daily history for up to 20 affordable candidates in canonical ID order with explicit freshness timestamps.",
     svgKind: "radar",
   },
   {
     step: "02",
-    title: "Direct AI Stock Briefing",
+    title: "Data-Rights Model Routing",
     summary:
-      "Ask any question in plain English. Single-stock queries run directly with live Upstox context—fast and grounded.",
-    proofTitle: "Evidence-First Nemotron",
+      "Restricted provider data and private portfolio context stay on the permitted local path; hosted inference runs only on permitted inputs.",
+    proofTitle: "Shared Rights Enforcement",
     proofDetail:
-      "Live Upstox quote injection precedes model generation so prices and timestamps are anchored before a word is written.",
+      "Source usage rights are checked before every model call; unavailable local models return honest data-only or error states.",
     svgKind: "pulse",
   },
   {
     step: "03",
-    title: "Deep Multi-Stock Allocation",
+    title: "Deterministic INR Allocation",
     summary:
-      "When you want a structured INR portfolio split across candidates, launch a multi-stage scan with whole-share math.",
-    proofTitle: "Whole-Share INR Determinism",
+      "Run a structured 10-stage PostgreSQL scan to compute whole-share unit counts, fee allowances, and residual INR cash.",
+    proofTitle: "Reproducible Stage Graph",
     proofDetail:
-      "10-stage PostgreSQL worker DAG validates affordability, lot size, and residual cash down to the paisa.",
+      "Each stage persists immutable artifacts and audit events so reports, rejections, and residual cash remain inspectable.",
     svgKind: "layers",
   },
   {
     step: "04",
     title: "Read-Only Research Safety",
     summary:
-      "RupeeLens never places brokerage orders or moves funds. Every insight helps you decide before opening your broker.",
-    proofTitle: "Zero-Order Policy Enforced",
+      "RupeeLens never places brokerage orders or moves funds. Every insight helps you decide before opening your external broker.",
+    proofTitle: "No Order Execution",
     proofDetail:
-      "Brokerage execution endpoints are disabled by architecture; every decision stays local and reviewable.",
+      "Brokerage execution endpoints are omitted by design; manual fills are tracked separately in your private ledger.",
     svgKind: "shield",
   },
 ];
@@ -182,9 +181,9 @@ export function LandingStory() {
             />
 
             <p className="hero-lead">
-              RupeeLens pairs live Upstox market feeds across 22,941+ NSE and BSE stocks with
-              grounded AI analysis and whole-share INR portfolio sizing—so you can research,
-              compare, and verify every decision before opening your broker.
+              RupeeLens pairs Upstox cash-market feeds across NSE and BSE equities and ETFs with
+              data-rights-aware AI analysis and whole-share INR portfolio sizing—so you can research
+              and verify decisions before opening your broker.
             </p>
 
             <div className="hero-cta-row">
@@ -199,23 +198,21 @@ export function LandingStory() {
 
             <div className="hero-live-strip">
               <div>
-                <strong>
-                  <RollingNumber value={22941} suffix="+" />
-                </strong>
-                <span>NSE &amp; BSE instruments</span>
+                <strong>NSE &amp; BSE</strong>
+                <span>Cash equities &amp; ETFs</span>
               </div>
               <div>
                 <strong>Live ₹</strong>
-                <span>Upstox market quotes &amp; OHLC</span>
+                <span>Upstox quotes &amp; daily OHLC</span>
               </div>
               <div>
                 <strong>Whole-Share</strong>
-                <span>Exact INR capital allocation</span>
+                <span>Deterministic INR sizing</span>
               </div>
             </div>
           </div>
 
-          <div className="hero-robot-pedestal">
+          <div className="hero-robot-pedestal" data-parallax="active">
             <HeroRobot />
           </div>
         </section>

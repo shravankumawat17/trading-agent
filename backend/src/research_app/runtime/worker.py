@@ -23,6 +23,8 @@ from research_app.contracts import (
     CandidateDecision,
     Claim,
     DatasetSnapshot,
+    Delegation,
+    ModelResult,
     ResearchReport,
     ResearchRequest,
     RunStatus,
@@ -32,14 +34,14 @@ from research_app.contracts import (
 )
 from research_app.db.schema import research_runs, stage_artifacts
 from research_app.engine.queue import BudgetDelta, StaleFenceError
-from research_app.engine.supervisor import deterministic_fan_in
-from research_app.evidence.verifier import verify_report_draft
-from research_app.models.gateway import ModelGateway, ModelGatewayError, gateway_from_environment
+from research_app.engine.supervisor import deterministic_fan_in, validate_delegation
+from research_app.evidence.verifier import sanitize_report_claims
+from research_app.models.gateway import ModelGateway, ModelGatewayError, ModelUsage, gateway_from_environment
 from research_app.models.research import analyze_snapshot, research_context, select_research_gateway
 from research_app.portfolio.calculations.ledger import allocate_capital
 from research_app.reports.publisher import publish_report
 from research_app.runtime.service import IntegratedService, utc_now
-from research_app.screening.engine import hard_filter, rank_candidates
+from research_app.screening.engine import compute_factor_scores, hard_filter, rank_candidates
 
 
 def _process_pending_followups(service: IntegratedService, gateway: ModelGateway) -> int:
@@ -76,11 +78,7 @@ def _process_pending_followups(service: IntegratedService, gateway: ModelGateway
             if snap_raw and report:
                 snapshot = DatasetSnapshot.model_validate(snap_raw)
                 context, _ = research_context(snapshot, report.candidates, report.allocation)
-                selected = select_research_gateway(
-                    gateway,
-                    snapshot,
-                    allow_hosted=os.getenv("UPSTOX_OWNER_CONSENT") == "1",
-                )
+                selected = select_research_gateway(gateway, snapshot)
                 prompt = (
                     "You are RupeeLens, an evidence-first Indian stock market research assistant. "
                     "Answer concisely using the real INR market data and evidence IDs below. State uncertainty honestly.\n"
@@ -192,12 +190,13 @@ def run_worker_tick(
                 finally:
                     heartbeat_stop.set()
                     heartbeat_thread.join()
-                service.save_evidence_for_snapshot(run_id, snapshot.observations)
-                service.put_stage_artifact(run_id, "snapshot", snapshot.model_dump(mode="json"), utc_now())
-                service.queue.complete_task(
+                service.commit_stage_result(
                     lease,
                     now=utc_now(),
+                    artifact_key="snapshot",
+                    artifact_payload=snapshot.model_dump(mode="json"),
                     result_artifact_id=snapshot.snapshot_id,
+                    observations=snapshot.observations,
                     actual_usage=BudgetDelta(provider_calls=1),
                 )
                 processed += 1
@@ -208,15 +207,102 @@ def run_worker_tick(
                 if snap_raw is None:
                     raise RuntimeError("Missing persisted snapshot artifact for screen stage")
                 snapshot = DatasetSnapshot.model_validate(snap_raw)
-                decisions = rank_candidates(hard_filter(snapshot, request))
-                service.put_stage_artifact(
-                    run_id,
-                    "candidates",
-                    {"items": [d.model_dump(mode="json") for d in decisions]},
-                    utc_now(),
-                )
+                filtered = hard_filter(snapshot, request)
+                scores, features, screen_meta = compute_factor_scores(snapshot, filtered, request)
+                decisions = rank_candidates(filtered, scores, features=features)
+                eligible_ranked = [d for d in decisions if d.eligible]
+                if eligible_ranked:
+                    top_cand = eligible_ranked[0]
+                    service.queue.enqueue_task(
+                        owner_id=lease.owner_id,
+                        run_id=run_id,
+                        task_type="investigate",
+                        candidate_id=top_cand.instrument_id,
+                        idempotency_key=f"stage:investigate:{top_cand.instrument_id}",
+                        predecessor_ids=[lease.task_id],
+                        priority=10,
+                        now=utc_now(),
+                    )
                 service.queue.advance_stage(run_id=run_id, stage=Stage.FEATURE_SCREEN, now=utc_now())
-                service.queue.complete_task(lease, now=utc_now(), result_artifact_id=f"{run_id}:candidates")
+                service.commit_stage_result(
+                    lease,
+                    now=utc_now(),
+                    artifact_key="candidates",
+                    artifact_payload={
+                        "items": [d.model_dump(mode="json") for d in decisions],
+                        "features": {k: v.model_dump(mode="json") for k, v in features.items()},
+                        "meta": screen_meta,
+                    },
+                    result_artifact_id=f"{run_id}:candidates",
+                )
+                processed += 1
+
+            elif lease.task_type == "investigate":
+                service.queue.advance_stage(run_id=run_id, stage=Stage.DEEP_RESEARCH, now=utc_now())
+                snap_raw = service.get_stage_artifact(run_id, "snapshot")
+                cand_raw = service.get_stage_artifact(run_id, "candidates")
+                if snap_raw is None or cand_raw is None:
+                    raise RuntimeError("Missing persisted artifacts for investigate stage")
+                snapshot = DatasetSnapshot.model_validate(snap_raw)
+                target_id = lease.candidate_id
+                if not target_id:
+                    raise RuntimeError("Investigate task missing candidate_id")
+                delegation = Delegation(
+                    run_id=run_id,
+                    task_id=lease.task_id,
+                    parent_task_id="stage:screen",
+                    role="candidate_evidence_auditor",
+                    instrument_ids=[target_id],
+                    allowed_tools=["read_snapshot", "quant_metrics"],
+                    obligations=["verify_quote_and_history_coverage", "report_missing_inputs"],
+                    snapshot_id=snapshot.snapshot_id,
+                    as_of=request.as_of,
+                    budget=request.budget,
+                )
+                validate_delegation(
+                    delegation,
+                    parent_allowed_tools=frozenset({"read_snapshot", "quant_metrics"}),
+                    depth=0,
+                    max_depth=1,
+                )
+                cand_item = next((c for c in cand_raw["items"] if c["instrument_id"] == target_id), None)
+                feat = (cand_raw.get("features") or {}).get(target_id) or {}
+                ev_ids = list(dict.fromkeys((cand_item or {}).get("evidence_ids") or []))
+                obs_for_target = [o for o in snapshot.observations if o.instrument_id == target_id]
+                quote_obs = next((o for o in obs_for_target if o.kind in {"quote", "nav"}), None)
+                claims: list[Claim] = []
+                if quote_obs is not None and quote_obs.value is not None:
+                    claims.append(
+                        Claim(
+                            claim_id=f"investigate-obs-{target_id}",
+                            text=(
+                                f"Persisted task {lease.task_id} verified {target_id} {quote_obs.kind} "
+                                f"INR {quote_obs.value} (observed_at={quote_obs.observed_at.isoformat()})."
+                            ),
+                            kind="observed",
+                            evidence_ids=[quote_obs.evidence.evidence_id],
+                        )
+                    )
+                missing_fields = list(feat.get("missing_fields") or [])
+                worker_res = WorkerResult(
+                    task_id=lease.task_id,
+                    run_id=run_id,
+                    status=TaskStatus.SUCCEEDED,
+                    claims=claims,
+                    evidence_ids=ev_ids,
+                    missing=missing_fields,
+                )
+                service.commit_stage_result(
+                    lease,
+                    now=utc_now(),
+                    artifact_key=f"investigation:{target_id}",
+                    artifact_payload={
+                        "delegation": delegation.model_dump(mode="json"),
+                        "attempt_no": lease.attempt_no,
+                        "worker_result": worker_res.model_dump(mode="json"),
+                    },
+                    result_artifact_id=f"{run_id}:investigation:{target_id}",
+                )
                 processed += 1
 
             elif lease.task_type == "allocate":
@@ -237,6 +323,7 @@ def run_worker_tick(
 
                 model_heartbeat = threading.Thread(target=maintain_model_lease, daemon=True)
                 model_heartbeat.start()
+                model_unavailable_note: str | None = None
                 try:
                     model_res, usage, model_claim = analyze_snapshot(
                         model_svc,
@@ -244,29 +331,35 @@ def run_worker_tick(
                         candidates,
                         allocation,
                         request,
-                        allow_hosted=os.getenv("UPSTOX_OWNER_CONSENT") == "1",
+                    )
+                except ModelGatewayError as exc:
+                    model_unavailable_note = (
+                        f"Model unavailable ({exc}); deterministic report generated from verified inputs only."
+                    )
+                    model_res = ModelResult(
+                        summary=model_unavailable_note,
+                        tool_requests=[],
+                        synthetic=snapshot.synthetic,
+                    )
+                    usage = ModelUsage(calls=0, tokens=0, provider="deterministic-fallback", model="none")
+                    fallback_eids = [ev for c in candidates if c.eligible for ev in c.evidence_ids][:5]
+                    model_claim = Claim(
+                        claim_id="deterministic-fallback-summary",
+                        text=f"Deterministic summary from verified inputs (model unavailable): {len([c for c in candidates if c.eligible])} eligible of {len(candidates)} screened.",
+                        kind="interpretation",
+                        evidence_ids=fallback_eids,
                     )
                 finally:
                     model_stop.set()
                     model_heartbeat.join()
                 allowed_evidence = {obs.evidence.evidence_id for obs in snapshot.observations}
-                worker_results = [
-                    WorkerResult(
-                        task_id=f"worker:{c.instrument_id}",
-                        run_id=run_id,
-                        status=TaskStatus.SUCCEEDED,
-                        evidence_ids=c.evidence_ids,
-                        claims=[
-                            Claim(
-                                claim_id=f"claim-{c.instrument_id}",
-                                text=f"{c.instrument_id} disposition: {c.reason_code}",
-                                kind="observed",
-                                evidence_ids=c.evidence_ids,
-                            )
-                        ],
-                    )
-                    for c in candidates
-                ]
+                worker_results: list[WorkerResult] = []
+                investigated_ids: list[str] = []
+                for c in candidates:
+                    inv_raw = service.get_stage_artifact(run_id, f"investigation:{c.instrument_id}")
+                    if inv_raw and "worker_result" in inv_raw:
+                        worker_results.append(WorkerResult.model_validate(inv_raw["worker_result"]))
+                        investigated_ids.append(c.instrument_id)
                 fan_in = deterministic_fan_in(
                     expected_run_id=run_id,
                     allowed_evidence_ids=allowed_evidence,
@@ -275,6 +368,50 @@ def run_worker_tick(
                 service.queue.advance_stage(run_id=run_id, stage=Stage.VERIFY, now=utc_now())
                 has_eligible = any(c.eligible for c in candidates)
                 outcome = ("FIXTURE" if snapshot.synthetic else "RANKED") if has_eligible else "NO_ELIGIBLE"
+                screen_meta = cand_raw.get("meta") or {}
+                counts = screen_meta.get("counts") or {}
+                features_raw = cand_raw.get("features") or {}
+                factor_claims: list[Claim] = []
+                for c in candidates:
+                    if c.eligible and c.instrument_id in features_raw:
+                        feat = features_raw[c.instrument_id]
+                        vals = feat.get("values") or {}
+                        missing = feat.get("missing_fields") or []
+                        factor_claims.append(
+                            Claim(
+                                claim_id=f"factor-{c.instrument_id}",
+                                text=(
+                                    f"{c.instrument_id} rank={c.rank} score={c.score} "
+                                    f"(method={feat.get('method_version')}, bars={vals.get('history_bars')}, "
+                                    f"momentum={vals.get('momentum_return')}, vol={vals.get('annualized_volatility')}, "
+                                    f"drawdown={vals.get('max_drawdown')}, missing={missing})"
+                                ),
+                                kind="calculated",
+                                evidence_ids=c.evidence_ids,
+                                calculation_ids=[f"{feat.get('method_version')}:{c.instrument_id}"],
+                            )
+                        )
+                scope_note = (
+                    f"Scope: searched={counts.get('searched', len(snapshot.instruments))}, "
+                    f"quoted={counts.get('quoted', 0)}, eligible={counts.get('eligible', 0)}, "
+                    f"investigated={counts.get('investigated', 0)}, ranked={counts.get('ranked', 0)}. "
+                    f"Weights={screen_meta.get('weights_version', 'n/a')} "
+                    f"({screen_meta.get('weights', {})}); tie_break={screen_meta.get('tie_break', 'instrument_id')}."
+                )
+                subagent_note = (
+                    f"Persisted independent investigation task ran for {', '.join(investigated_ids)}; remaining candidates were evaluated by deterministic hard-filter and factor screening only."
+                    if investigated_ids
+                    else "No persisted subagent investigation task ran (no eligible candidates)."
+                )
+                unavailable_note = (
+                    "Unavailable inputs unless explicitly sourced: corporate fundamentals (P/E, P/B, ROE), "
+                    "sector classification, news/catalysts, and validated return forecasts."
+                )
+                narrative_note = (
+                    model_unavailable_note
+                    if model_unavailable_note
+                    else f"Research narrative generated by {usage.provider}/{usage.model}; interpretive text is not independently fact-checked."
+                )
                 report = ResearchReport(
                     run_id=run_id,
                     version=1,
@@ -282,28 +419,23 @@ def run_worker_tick(
                     outcome=outcome,
                     candidates=candidates,
                     allocation=allocation,
-                    claims=[model_claim, *fan_in.claims],
+                    claims=[model_claim, *factor_claims, *fan_in.claims],
                     limitations=[
-                        f"Research narrative generated by {usage.provider}/{usage.model}; interpretive text is not independently fact-checked."
+                        narrative_note,
+                        scope_note,
+                        subagent_note,
+                        unavailable_note,
                     ]
                     + (
                         []
                         if snapshot.synthetic
                         else [
-                            "Broad discovery uses batched cash-market quotes. Daily history is acquired for at most 20 affordable instruments in canonical ID order. Ranking currently uses deterministic rules, not validated return forecasts. Fund NAV and sector classification require additional sources."
+                            "Broad discovery uses batched cash-market quotes. Daily history is acquired for at most 20 stage-1 shortlisted instruments. Ranking uses deterministic historical/fee factors, not validated return forecasts. Fund NAV and sector classification require additional sources."
                         ]
                     ),
                     synthetic=snapshot.synthetic or model_res.synthetic,
                 )
-                verification = verify_report_draft(request=request, snapshot=snapshot, report=report)
-                service.queue.complete_task(
-                    lease,
-                    now=utc_now(),
-                    result_artifact_id=f"{run_id}:report:v1",
-                    actual_usage=BudgetDelta(
-                        model_calls=usage.calls, model_tokens=usage.tokens, paid_inr=Decimal("0.00")
-                    ),
-                )
+                report, verification = sanitize_report_claims(request=request, snapshot=snapshot, report=report)
                 publish_report(
                     service.engine,
                     owner_id=lease.owner_id,
@@ -313,6 +445,12 @@ def run_worker_tick(
                     verification=verification,
                     now=utc_now(),
                     allow_partial=not verification.passed,
+                    queue=service.queue,
+                    lease=lease,
+                    result_artifact_id=f"{run_id}:report:v1",
+                    actual_usage=BudgetDelta(
+                        model_calls=usage.calls, model_tokens=usage.tokens, paid_inr=Decimal("0.00")
+                    ),
                 )
                 processed += 1
         except StaleFenceError:

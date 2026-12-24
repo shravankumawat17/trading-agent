@@ -4,7 +4,13 @@ import { useCallback, useEffect, useState } from "react";
 import { DEMO_INSTRUMENTS, type DemoInstrumentMeta } from "./demo-fixtures";
 import { useWorkspace } from "./workspace-context";
 
-export type PaginatedInstrumentItem = DemoInstrumentMeta & { symbol?: string };
+export type PaginatedInstrumentItem = DemoInstrumentMeta & {
+  symbol?: string;
+  quote_status?: string;
+  as_of?: string | null;
+  evidence_id?: string | null;
+  source_id?: string | null;
+};
 
 export interface PaginatedInstrumentsState {
   items: PaginatedInstrumentItem[];
@@ -64,6 +70,7 @@ export function usePaginatedInstruments(options?: {
       return () => {};
     }
 
+    const controller = new AbortController();
     let active = true;
     setState((prev) => ({ ...prev, loading: true, error: null }));
 
@@ -77,7 +84,10 @@ export function usePaginatedInstruments(options?: {
     });
     if (q.trim()) params.set("q", q.trim());
 
-    fetch(`/api/v1/instruments?${params.toString()}`, { cache: "no-store" })
+    fetch(`/api/v1/instruments?${params.toString()}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
       .then(async (res) => {
         if (!res.ok) {
           let detail = `HTTP ${res.status}`;
@@ -120,7 +130,7 @@ export function usePaginatedInstruments(options?: {
         });
       })
       .catch((err) => {
-        if (!active) return;
+        if (!active || (err instanceof DOMException && err.name === "AbortError")) return;
         setState({
           items: [],
           total: 0,
@@ -133,6 +143,7 @@ export function usePaginatedInstruments(options?: {
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [assetType, exchange, mode, page, pageSize, q, withQuotes]);
 

@@ -1,12 +1,14 @@
 "use client";
 
+import { AnimatePresence } from "motion/react";
+import * as m from "motion/react-m";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createApiClient } from "@/api/client-wrapper/client";
 import { createIdempotencyKey, parseApiError } from "@/api/client-wrapper/errors";
 import type { AssetType, ResearchRequest } from "@/api/client-wrapper/types";
-import { IconArrowRight, IconChevronDown, IconSliders } from "@/components/ui/Icons";
+import { IconArrowRight } from "@/components/ui/Icons";
 import { demoAdapter } from "@/lib/demo-adapter";
 import { ASSET_TYPE_LABELS, formatInr } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace-context";
@@ -82,6 +84,11 @@ export function IntakeForm({
   const [instrumentIds, setInstrumentIds] = useState("");
   const [maxPositions, setMaxPositions] = useState("3");
   const [instructions, setInstructions] = useState("");
+  const [selectedContext, setSelectedContext] = useState<{
+    instrumentId: string;
+    name: string;
+    exchange: string;
+  } | null>(null);
   const [runDeepScan, setRunDeepScan] = useState(!studio);
   const [showAdvanced, setShowAdvanced] = useState(!studio);
   const [submitting, setSubmitting] = useState(false);
@@ -92,6 +99,13 @@ export function IntakeForm({
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const p = params.get("prompt");
+    const iid = params.get("instrumentId");
+    const iname = params.get("name");
+    const iex = params.get("exchange");
+    if (iid) {
+      setInstrumentIds(iid);
+      setSelectedContext({ instrumentId: iid, name: iname || iid, exchange: iex || "" });
+    }
     if (p) {
       setInstructions(p);
       setRunDeepScan(false);
@@ -239,8 +253,95 @@ export function IntakeForm({
   };
 
   if (studio) {
+    const visiblePresets = isUpstoxLive
+      ? PRESETS.filter((p) => !p.assetTypes.includes("open_end_fund"))
+      : PRESETS;
+
     return (
       <form onSubmit={handleSubmit} className="stack-lg" noValidate>
+        {/* Distinct Entry Point Chooser: Quick Question vs Structured Allocation */}
+        <div
+          role="tablist"
+          aria-label="Choose research mode"
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+            gap: 10,
+          }}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!runDeepScan}
+            onClick={() => {
+              setRunDeepScan(false);
+              setShowAdvanced(false);
+              setError(null);
+            }}
+            className="card"
+            style={{
+              textAlign: "left",
+              padding: "14px 16px",
+              cursor: "pointer",
+              borderColor: !runDeepScan ? "var(--accent)" : "var(--border)",
+              background: !runDeepScan ? "var(--accent-soft)" : "var(--bg-surface)",
+            }}
+          >
+            <strong style={{ display: "block", fontSize: 14, color: "var(--text-primary)" }}>
+              Quick Stock Question
+            </strong>
+            <span className="small muted">
+              Input: plain-English question · Output: grounded price check &amp; risk summary.
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={runDeepScan}
+            onClick={() => {
+              setRunDeepScan(true);
+              setShowAdvanced(true);
+              setError(null);
+            }}
+            className="card"
+            style={{
+              textAlign: "left",
+              padding: "14px 16px",
+              cursor: "pointer",
+              borderColor: runDeepScan ? "var(--accent)" : "var(--border)",
+              background: runDeepScan ? "var(--accent-soft)" : "var(--bg-surface)",
+            }}
+          >
+            <strong style={{ display: "block", fontSize: 14, color: "var(--text-primary)" }}>
+              Structured Allocation Scan
+            </strong>
+            <span className="small muted">
+              Input: INR budget &amp; horizon · Output: whole-share ranking, residual cash &amp; report.
+            </span>
+          </button>
+        </div>
+
+        {selectedContext && (
+          <div className="banner banner-info" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+            <span>
+              <strong>Selected stock:</strong> {selectedContext.name}
+              {selectedContext.exchange ? ` (${selectedContext.exchange})` : ""} ·{" "}
+              <span className="mono">{selectedContext.instrumentId}</span>
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                setSelectedContext(null);
+                setInstrumentIds("");
+              }}
+            >
+              Clear selection
+            </button>
+          </div>
+        )}
+
         <div className="composer-shell">
           <label htmlFor="studio-instructions" className="sr-only">
             Describe your research objective
@@ -250,30 +351,15 @@ export function IntakeForm({
             className="composer-prompt-area"
             value={instructions}
             onChange={(e) => setInstructions(e.target.value)}
-            placeholder="Ask about any Indian stock or portfolio idea — e.g. Compare Reliance Industries vs TCS at current NSE prices, or ask how to split ₹25,000 across large-cap IT…"
+            placeholder={
+              runDeepScan
+                ? "Optional instructions for your allocation scan — e.g. Focus on NSE large-cap equities within INR 5,000…"
+                : "Ask about any Indian stock — e.g. What is the current Reliance Industries price and key risks?"
+            }
           />
 
           <div className="composer-constraints-bar">
             <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-              <button
-                type="button"
-                className={`filter-pill ${runDeepScan ? "active" : ""}`}
-                onClick={() => {
-                  setRunDeepScan((v) => !v);
-                  setShowAdvanced((v) => !v);
-                }}
-                aria-expanded={showAdvanced}
-              >
-                <IconSliders size={13} />
-                <span>{runDeepScan ? "Deep Multi-Stock Scan (Subagents ON)" : "Deep Multi-Stock Scan"}</span>
-                <IconChevronDown
-                  size={13}
-                  style={{
-                    transform: showAdvanced ? "rotate(180deg)" : "none",
-                    transition: "transform 160ms var(--ease-out)",
-                  }}
-                />
-              </button>
               {runDeepScan ? (
                 <>
                   <span className="badge badge-neutral tabular">{formatInr(capital)}</span>
@@ -283,32 +369,43 @@ export function IntakeForm({
                   <span className="badge badge-neutral" style={{ textTransform: "capitalize" }}>{risk} risk</span>
                 </>
               ) : (
-                <span className="small muted">Direct AI chat · live Upstox quotes · no subagents</span>
+                <span className="small muted">Grounded in local data-rights policy · cites saved evidence</span>
               )}
             </div>
 
             <button type="submit" className="btn btn-primary" disabled={submitting}>
-              <span>{submitting ? "Opening…" : runDeepScan ? "Run Multi-Stock Scan" : "Ask AI"}</span>
+              <span>{submitting ? "Opening…" : runDeepScan ? "Run Allocation Scan" : "Ask AI"}</span>
               <IconArrowRight size={15} />
             </button>
           </div>
         </div>
 
-        <div className="row" style={{ justifyContent: "center", gap: 8 }}>
-          {PRESETS.map((p) => (
-            <button
-              key={p.label}
-              type="button"
-              className="filter-pill"
-              onClick={() => applyPreset(p)}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+        {runDeepScan && (
+          <div className="row" style={{ justifyContent: "center", gap: 8, flexWrap: "wrap" }}>
+            {visiblePresets.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                className="filter-pill"
+                onClick={() => applyPreset(p)}
+              >
+                {mode === "demo" ? `Demo: ${p.label}` : p.label}
+              </button>
+            ))}
+          </div>
+        )}
 
-        {showAdvanced && (
-          <section className="card stack-lg" aria-label="Structured research constraints">
+        <AnimatePresence initial={false}>
+          {showAdvanced && (
+            <m.section
+              key="structured-constraints"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              style={{ overflow: "hidden" }}
+              className="card stack-lg"
+              aria-label="Structured research constraints"
+            >
             <div className="card-header" style={{ marginBottom: 0 }}>
               <div>
                 <h2>Structured Constraints</h2>
@@ -375,17 +472,33 @@ export function IntakeForm({
                 Asset categories
               </legend>
               <div className="checkbox-grid">
-                {ALL_ASSET_TYPES.map((type) => (
-                  <label key={type} className="checkbox-pill">
-                    <input
-                      type="checkbox"
-                      checked={assetTypes.includes(type)}
-                      onChange={() => toggleAssetType(type)}
-                    />
-                    <span>{ASSET_TYPE_LABELS[type]}</span>
-                  </label>
-                ))}
+                {ALL_ASSET_TYPES.map((type) => {
+                  const unsupportedLive = isUpstoxLive && (type === "open_end_fund" || type === "commodity_fund");
+                  return (
+                    <label
+                      key={type}
+                      className="checkbox-pill"
+                      style={unsupportedLive ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
+                      title={unsupportedLive ? "Mutual fund NAV is not supported by Upstox live data; available in Demo mode." : undefined}
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={unsupportedLive}
+                        checked={!unsupportedLive && assetTypes.includes(type)}
+                        onChange={() => {
+                          if (!unsupportedLive) toggleAssetType(type);
+                        }}
+                      />
+                      <span>{ASSET_TYPE_LABELS[type]}</span>
+                    </label>
+                  );
+                })}
               </div>
+              {isUpstoxLive && (
+                <span className="small muted">
+                  Live Upstox mode supports Indian Equities, ETFs, and Commodity ETFs. Open-ended mutual fund NAV scenarios are available in Demo mode.
+                </span>
+              )}
             </fieldset>
 
             <div className="grid-3">
@@ -399,8 +512,8 @@ export function IntakeForm({
                 >
                   <option value="risk_adjusted_opportunity">Risk-adjusted opportunity</option>
                   <option value="capital_preservation">Capital preservation</option>
-                  <option value="momentum_short_horizon">Short-horizon momentum</option>
-                  <option value="income_and_stability">Income &amp; stability</option>
+                  <option value="expected_return">Expected return</option>
+                  <option value="probability_positive">Probability positive</option>
                 </select>
               </div>
 
@@ -438,9 +551,10 @@ export function IntakeForm({
                 <input
                   id="sectors"
                   className="input"
-                  value={sectors}
+                  disabled={isUpstoxLive}
+                  value={isUpstoxLive ? "" : sectors}
                   onChange={(e) => setSectors(e.target.value)}
-                  placeholder="e.g., IT, Banking"
+                  placeholder={isUpstoxLive ? "Unavailable in live Upstox mode" : "e.g., IT, Banking"}
                 />
               </div>
               <div className="field">
@@ -464,8 +578,9 @@ export function IntakeForm({
                 />
               </div>
             </div>
-          </section>
-        )}
+          </m.section>
+          )}
+        </AnimatePresence>
 
         {error && (
           <div className="banner banner-negative" role="alert">

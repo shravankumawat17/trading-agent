@@ -386,29 +386,204 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
         </div>
       </section>
 
-      <section className="card stack" aria-label="Workflow stages">
+      {report && (
+        <section className="grid-2" aria-label="Decision summary">
+          <div className="card card-tight stack" style={{ gap: 4 }}>
+            <span className="kpi-label">1. What did the engine search?</span>
+            <span className="small">
+              {counts.all} {run.request.asset_types.map((t) => ASSET_TYPE_LABELS[t]).join(", ")} checked ·{" "}
+              {counts.eligible} eligible, {counts.excluded} excluded, {counts.data_limited} data-limited.
+            </span>
+          </div>
+          <div className="card card-tight stack" style={{ gap: 4 }}>
+            <span className="kpi-label">2. Why did these candidates rank?</span>
+            <span className="small">
+              {report.candidates.find((c) => c.rank === 1)
+                ? `Top rank: ${report.candidates.find((c) => c.rank === 1)?.instrument_id} (score ${report.candidates.find((c) => c.rank === 1)?.score ?? "0"}). Deterministic horizon-weighted factors & tie-break.`
+                : "No eligible candidate met budget and freshness rules."}
+            </span>
+          </div>
+          <div className="card card-tight stack" style={{ gap: 4 }}>
+            <span className="kpi-label">3. How fresh is the evidence?</span>
+            <span className="small">
+              As of {formatTimestamp(report.as_of)} · {report.synthetic ? "Synthetic / Fixture mode" : "Live market data"}.
+            </span>
+          </div>
+          <div className="card card-tight stack" style={{ gap: 4 }}>
+            <span className="kpi-label">4. What could change the conclusion?</span>
+            <span className="small">
+              {report.limitations?.[0] ?? "Updated quotes, missing history coverage, or fee/horizon changes."}
+            </span>
+          </div>
+        </section>
+      )}
+
+      {/* 1. Result & Feasible Allocation FIRST */}
+      <section className="card stack" aria-labelledby="allocation-heading">
         <div className="row-between">
-          <h2>Workflow milestones</h2>
-          <span className="small muted">Current stage: {run.stage}</span>
+          <div>
+            <h2 id="allocation-heading">
+              {report?.outcome === "RANKED" ? "Recommended Allocation" : "Feasible Allocation"}
+            </h2>
+            <p className="small muted">
+              {report
+                ? `Data as of ${formatTimestamp(report.as_of)} · Method: ${report.allocation?.method ?? "deterministic"}`
+                : "Allocation will appear once the research run finishes."}
+            </p>
+          </div>
+          <Badge label={report?.outcome ?? run.status} tone={report?.outcome === "RANKED" ? "positive" : "neutral"} />
         </div>
-        <div className="stage-track">
-          {STAGE_ORDER.map((st, idx) => {
-            const cls = idx < currentStageIndex || run.status === "COMPLETE" ? "done" : idx === currentStageIndex ? "current" : "";
-            return (
-              <span key={st} className={`stage-pill ${cls}`}>
-                {st}
-              </span>
-            );
-          })}
+        {report?.allocation?.positions?.length ? (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Instrument</th>
+                  <th className="num">Qty</th>
+                  <th className="num">Price</th>
+                  <th className="num">Cost</th>
+                  <th className="num">Fee</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.allocation.positions.map((pos) => (
+                  <tr key={pos.instrument_id}>
+                    <td>
+                      <Link href={`/assets/${encodeURIComponent(pos.instrument_id)}?runId=${encodeURIComponent(run.id)}`} style={{ fontWeight: 600 }}>
+                        {pos.instrument_id}
+                      </Link>
+                    </td>
+                    <td className="num">{pos.quantity}</td>
+                    <td className="num">{formatInr(pos.price_inr)}</td>
+                    <td className="num">{formatInr(pos.cost_inr)}</td>
+                    <td className="num">{formatInr(pos.fees_inr)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="small muted">No positions allocated in this run.</p>
+        )}
+        <div className="row-between small">
+          <span className="muted">Values served verbatim from backend report (no browser math).</span>
+          <strong>Cash remaining: {formatInr(report?.allocation?.cash_left_inr)}</strong>
         </div>
       </section>
 
+      {/* 2. Evidence & Provenance Inspector */}
+      <section id="evidence" className="card stack" aria-label="Evidence inspector">
+        <div className="row-between">
+          <div>
+            <h2>Evidence &amp; Source Age</h2>
+            <p className="small muted">
+              Snapshot timestamp: {formatTimestamp(report?.as_of ?? run.request.as_of)} · Select any citation chip to inspect its persisted record.
+            </p>
+          </div>
+          {selectedEvidence && (
+            <button type="button" className="btn btn-sm" onClick={() => setSelectedEvidence(null)}>
+              <IconX size={13} />
+              <span>Close</span>
+            </button>
+          )}
+        </div>
+        {evidenceLoading ? (
+          <p className="muted small">Fetching evidence metadata…</p>
+        ) : !selectedEvidence ? (
+          <p className="muted small">
+            No citation selected yet. Click any <span className="mono">ev:…</span> chip below to verify source, retrieval time, digest, and rights.
+          </p>
+        ) : (
+          <div className="grid-2" style={{ fontSize: 12.5 }}>
+            <div className="stack" style={{ gap: 4 }}>
+              <div>
+                <strong>Evidence ID:</strong> <span className="mono">{selectedEvidence.evidence_id}</span>
+              </div>
+              <div>
+                <strong>Source / Artifact:</strong> {selectedEvidence.source_id} /{" "}
+                <span className="mono">{selectedEvidence.artifact_id}</span>
+              </div>
+              <div>
+                <strong>Locator:</strong> {selectedEvidence.locator}
+              </div>
+              <div>
+                <strong>Digest (SHA-256):</strong>{" "}
+                <span className="mono" style={{ wordBreak: "break-all" }}>
+                  {selectedEvidence.digest}
+                </span>
+              </div>
+            </div>
+            <div className="stack" style={{ gap: 4 }}>
+              <div>
+                <strong>Available at:</strong> {formatTimestamp(selectedEvidence.available_at)}
+              </div>
+              <div>
+                <strong>Retrieved at:</strong> {formatTimestamp(selectedEvidence.retrieved_at)}
+              </div>
+              <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                <Badge label={`local_storage: ${selectedEvidence.rights.local_storage}`} tone="neutral" />
+                <Badge label={`hosted_model: ${selectedEvidence.rights.hosted_model}`} tone="neutral" />
+                <Badge label={`export: ${selectedEvidence.rights.export}`} tone="neutral" />
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 3. Key Risks & Model Interpretation */}
+      {report?.limitations && report.limitations.length > 0 && (
+        <section className="banner banner-warning" aria-label="Key risks and limitations">
+          <strong>Key Risks &amp; Data Limitations</strong>
+          <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+            {report.limitations.map((lim) => (
+              <li key={lim}>{lim}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {report?.claims && report.claims.length > 0 && (
+        <section className="card stack" aria-labelledby="claims-heading">
+          <div className="row-between">
+            <h2 id="claims-heading">Model Findings &amp; Attributed Claims</h2>
+            <Badge label={`${report.claims.length} attributed`} tone="neutral" />
+          </div>
+          <div className="stack" style={{ gap: 6 }}>
+            {report.claims.slice(0, 12).map((cl) => (
+              <div
+                key={cl.claim_id}
+                className="row-between small"
+                style={{ paddingBottom: 6, borderBottom: "1px solid var(--border)", gap: 10 }}
+              >
+                <span>
+                  <Badge label={cl.kind} tone="neutral" />{" "}
+                  <span style={{ marginLeft: 6 }}>{cl.text}</span>
+                </span>
+                <div className="row" style={{ gap: 4 }}>
+                  {(cl.evidence_ids ?? []).map((evId) => (
+                    <button
+                      key={evId}
+                      type="button"
+                      className="citation-chip mono"
+                      onClick={() => openEvidence(evId)}
+                    >
+                      {evId}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* 4. Alternatives & Candidate Screening */}
       <section className="card stack" aria-labelledby="candidates-heading">
         <div className="row-between">
           <div>
-            <h2 id="candidates-heading">Candidate Screening &amp; Shortlist</h2>
+            <h2 id="candidates-heading">Alternatives &amp; Candidate Screening</h2>
             <p className="small muted">
-              Hard exclusions, eligible candidates, and stale/missing data gaps served verbatim from the backend report.
+              Eligible candidates, hard exclusions, and data gaps from the backend report.
             </p>
           </div>
           <div className="row" style={{ gap: 8 }}>
@@ -524,284 +699,98 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
         </div>
       </section>
 
-      <div className="grid-2">
-        <section className="card stack" aria-labelledby="allocation-heading">
-          <div className="row-between">
-            <h2 id="allocation-heading">
-              {report?.outcome === "RANKED" ? "Feasible Allocation" : "Feasible Fixture Allocation"}
-            </h2>
-            <Badge label={report?.allocation?.method ?? "synthetic_fixture_only"} tone="neutral" />
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Instrument</th>
-                  <th className="num">Qty</th>
-                  <th className="num">Price</th>
-                  <th className="num">Cost</th>
-                  <th className="num">Fee</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(report?.allocation?.positions ?? []).map((pos) => (
-                  <tr key={pos.instrument_id}>
-                    <td>
-                      <Link href={`/assets/${encodeURIComponent(pos.instrument_id)}?runId=${encodeURIComponent(run.id)}`} style={{ fontWeight: 600 }}>
-                        {pos.instrument_id}
-                      </Link>
-                    </td>
-                    <td className="num">{pos.quantity}</td>
-                    <td className="num">{formatInr(pos.price_inr)}</td>
-                    <td className="num">{formatInr(pos.cost_inr)}</td>
-                    <td className="num">{formatInr(pos.fees_inr)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="row-between small">
-            <span className="muted">Values served verbatim from backend report (no browser math).</span>
-            <strong>Cash remaining: {formatInr(report?.allocation?.cash_left_inr)}</strong>
-          </div>
-        </section>
-
-        <section className="card stack" aria-labelledby="subagents-heading">
-          <div className="row-between">
-            <h2 id="subagents-heading">{mode === "live" ? "Durable Worker Tasks" : "Delegated Subagents"}</h2>
-            <Badge
-              label={mode === "live" ? `PostgreSQL (${liveTasks.length})` : "Sample Preview · C2 pending"}
-              tone={mode === "live" ? "positive" : "warning"}
-            />
-          </div>
-          {mode === "live" ? (
-            liveTasks.length === 0 ? (
-              <p className="small muted">No durable task rows recorded for this run yet.</p>
-            ) : (
-              <div className="stack" style={{ gap: 8 }}>
-                {liveTasks.map((t) => (
-                  <div
-                    key={t.id}
-                    style={{
-                      padding: "10px 12px",
-                      borderRadius: "var(--radius-sm)",
-                      border: "1px solid var(--border)",
-                      background: "var(--bg-subtle)",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 4,
-                    }}
-                  >
-                    <div className="row-between">
-                      <strong className="mono" style={{ fontSize: 13 }}>
-                        {t.task_type}
-                      </strong>
-                      <Badge
-                        label={t.status}
-                        tone={
-                          t.status === "SUCCEEDED"
-                            ? "positive"
-                            : t.status === "FAILED" || t.status === "CANCELLED"
-                              ? "negative"
-                              : t.status === "RUNNING"
-                                ? "info"
-                                : "neutral"
-                        }
-                      />
-                    </div>
-                    <span className="small muted">
-                      Attempt {t.attempt_count}/{t.attempt_limit} · ID: <span className="mono">{t.id.slice(0, 8)}</span>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )
-          ) : (
-            <>
-              <p className="small muted">
-                Demo browser mode shows an explicitly synthetic preview. Switch to Integrated API mode to inspect real
-                PostgreSQL worker tasks.
-              </p>
-              <div className="stack" style={{ gap: 8 }}>
-                {DEMO_SUBAGENT_SAMPLES.map((sa) => (
-                  <div
-                    key={sa.id}
-                    style={{
-                      padding: "10px 12px",
-                      borderRadius: "var(--radius-sm)",
-                      border: "1px solid var(--border)",
-                      background: "var(--bg-subtle)",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: 4,
-                    }}
-                  >
-                    <div className="row-between">
-                      <strong style={{ fontSize: 13 }}>{sa.role}</strong>
-                      <Badge
-                        label={sa.status}
-                        tone={sa.status === "completed" ? "positive" : sa.status === "blocked" ? "warning" : "info"}
-                      />
-                    </div>
-                    <span className="small muted">
-                      Scope: {sa.scope} · {sa.obligations} · Attempt {sa.attempts}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </section>
-      </div>
-
-      <section id="evidence" className="card stack" aria-label="Evidence inspector">
-        <div className="row-between">
-          <h2>Evidence &amp; Provenance Inspector</h2>
-          {selectedEvidence && (
-            <button type="button" className="btn btn-sm" onClick={() => setSelectedEvidence(null)}>
-              <IconX size={13} />
-              <span>Close</span>
-            </button>
-          )}
-        </div>
-        {evidenceLoading ? (
-          <p className="muted small">Fetching evidence metadata…</p>
-        ) : !selectedEvidence ? (
-          <p className="muted small">
-            Select any <span className="mono">evidence-*</span> citation chip in the candidate table above to inspect
-            source digest, timestamps, and usage rights.
-          </p>
-        ) : (
-          <div className="grid-2" style={{ fontSize: 12.5 }}>
-            <div className="stack" style={{ gap: 4 }}>
-              <div>
-                <strong>Evidence ID:</strong> <span className="mono">{selectedEvidence.evidence_id}</span>
-              </div>
-              <div>
-                <strong>Source / Artifact:</strong> {selectedEvidence.source_id} /{" "}
-                <span className="mono">{selectedEvidence.artifact_id}</span>
-              </div>
-              <div>
-                <strong>Locator:</strong> {selectedEvidence.locator}
-              </div>
-              <div>
-                <strong>Digest (SHA-256):</strong>{" "}
-                <span className="mono" style={{ wordBreak: "break-all" }}>
-                  {selectedEvidence.digest}
+      {/* 5. Technical Pipeline & Event Diagnostics (collapsed by default) */}
+      <details className="card stack">
+        <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 14 }}>
+          Pipeline Stages, Worker Tasks &amp; Event Log ({events.length} events · Stage: {run.stage})
+        </summary>
+        <div className="stack-lg" style={{ marginTop: 14 }}>
+          <div className="stage-track">
+            {STAGE_ORDER.map((st, idx) => {
+              const cls = idx < currentStageIndex || run.status === "COMPLETE" ? "done" : idx === currentStageIndex ? "current" : "";
+              return (
+                <span key={st} className={`stage-pill ${cls}`}>
+                  {st}
                 </span>
-              </div>
-            </div>
-            <div className="stack" style={{ gap: 4 }}>
-              <div>
-                <strong>Available at:</strong> {formatTimestamp(selectedEvidence.available_at)}
-              </div>
-              <div>
-                <strong>Retrieved at:</strong> {formatTimestamp(selectedEvidence.retrieved_at)}
-              </div>
-              <div className="row" style={{ gap: 6, marginTop: 4 }}>
-                <Badge label={`local_storage: ${selectedEvidence.rights.local_storage}`} tone="neutral" />
-                <Badge label={`hosted_model: ${selectedEvidence.rights.hosted_model}`} tone="neutral" />
-                <Badge label={`export: ${selectedEvidence.rights.export}`} tone="neutral" />
-              </div>
-            </div>
+              );
+            })}
           </div>
-        )}
-      </section>
 
-      {report?.limitations && report.limitations.length > 0 && (
-        <section className="banner banner-warning" aria-label="Research limitations and disclosures">
-          <strong>Methodology &amp; Data Limitations</strong>
-          <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-            {report.limitations.map((lim) => (
-              <li key={lim}>{lim}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {report?.claims && report.claims.length > 0 && (
-        <section className="card stack" aria-labelledby="claims-heading">
-          <div className="row-between">
-            <h2 id="claims-heading">Research findings and model interpretation</h2>
-            <Badge label={`${report.claims.length} attributed`} tone="neutral" />
-          </div>
-          <div className="stack" style={{ gap: 6 }}>
-            {report.claims.slice(0, 12).map((cl) => (
+          <div className="stack" style={{ gap: 8 }}>
+            <div className="row-between">
+              <strong style={{ fontSize: 13.5 }}>{mode === "live" ? "Worker Tasks" : "Demo Tasks"}</strong>
+              <Badge
+                label={mode === "live" ? `${liveTasks.length} recorded` : "Sample Preview"}
+                tone={mode === "live" ? "positive" : "warning"}
+              />
+            </div>
+            {(mode === "live" ? liveTasks : []).map((t) => (
               <div
-                key={cl.claim_id}
-                className="row-between small"
-                style={{ paddingBottom: 6, borderBottom: "1px solid var(--border)", gap: 10 }}
+                key={t.id}
+                style={{
+                  padding: "8px 12px",
+                  borderRadius: "var(--radius-sm)",
+                  border: "1px solid var(--border)",
+                  background: "var(--bg-subtle)",
+                  display: "flex",
+                  justifyContent: "space-between",
+                }}
               >
-                <span>
-                  <Badge label={cl.kind} tone="neutral" />{" "}
-                  <span style={{ marginLeft: 6 }}>{cl.text}</span>
-                </span>
-                <div className="row" style={{ gap: 4 }}>
-                  {(cl.evidence_ids ?? []).map((evId) => (
-                    <button
-                      key={evId}
-                      type="button"
-                      className="citation-chip mono"
-                      onClick={() => openEvidence(evId)}
-                    >
-                      {evId}
-                    </button>
-                  ))}
-                </div>
+                <span className="mono small">{t.task_type} (Attempt {t.attempt_count}/{t.attempt_limit})</span>
+                <Badge label={t.status} tone={t.status === "SUCCEEDED" ? "positive" : "neutral"} />
               </div>
             ))}
+            {mode === "demo" &&
+              DEMO_SUBAGENT_SAMPLES.map((sa) => (
+                <div key={sa.id} className="small muted">
+                  {sa.role}: {sa.status} ({sa.scope})
+                </div>
+              ))}
           </div>
-        </section>
-      )}
 
-      <section className="card stack" aria-label="SSE Event Replay">
-        <div className="row-between">
-          <div>
-            <h2>Event Replay Log</h2>
-            <p className="small muted">
-              Monotonic <span className="mono">seq</span> deduplication &amp; gap detection · Stream: {streamState}
-            </p>
-          </div>
-          <div className="row">
-            {mode === "demo" && (
-              <>
-                <button type="button" className="btn btn-sm" onClick={replayDuplicate}>
-                  Replay duplicate seq
+          <div className="stack" style={{ gap: 8 }}>
+            <div className="row-between">
+              <strong style={{ fontSize: 13.5 }}>Event Log · Stream: {streamState}</strong>
+              <div className="row">
+                {mode === "demo" && (
+                  <>
+                    <button type="button" className="btn btn-sm" onClick={replayDuplicate}>
+                      Replay duplicate seq
+                    </button>
+                    <button type="button" className="btn btn-sm" onClick={injectGap}>
+                      Inject gap
+                    </button>
+                  </>
+                )}
+                <button type="button" className="btn btn-sm" onClick={loadSnapshot}>
+                  <IconRefresh size={13} />
+                  <span>Reconcile snapshot</span>
                 </button>
-                <button type="button" className="btn btn-sm" onClick={injectGap}>
-                  Inject gap
-                </button>
-              </>
+              </div>
+            </div>
+            {hasGap && (
+              <div className="banner banner-warning" role="alert">
+                <strong>Sequence gap detected</strong>
+                <span>One or more event sequence numbers are missing. Click &ldquo;Reconcile snapshot&rdquo; to recover.</span>
+              </div>
             )}
-            <button type="button" className="btn btn-sm" onClick={loadSnapshot}>
-              <IconRefresh size={13} />
-              <span>Reconcile snapshot</span>
-            </button>
+            <ul className="event-list">
+              {events.map((ev) => (
+                <li key={ev.seq} className="event-item">
+                  <span className="event-seq">#{ev.seq}</span>
+                  <div className="stack" style={{ gap: 2 }}>
+                    <strong className="mono">{ev.event_type}</strong>
+                    <span className="muted mono" style={{ fontSize: 11.5 }}>
+                      {JSON.stringify(ev.payload)}
+                    </span>
+                  </div>
+                  <span className="small muted">{formatTimestamp(ev.committed_at)}</span>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
-
-        {hasGap && (
-          <div className="banner banner-warning" role="alert">
-            <strong>Sequence gap detected</strong>
-            <span>One or more event sequence numbers are missing. Click &ldquo;Reconcile snapshot&rdquo; to recover.</span>
-          </div>
-        )}
-
-        <ul className="event-list">
-          {events.map((ev) => (
-            <li key={ev.seq} className="event-item">
-              <span className="event-seq">#{ev.seq}</span>
-              <div className="stack" style={{ gap: 2 }}>
-                <strong className="mono">{ev.event_type}</strong>
-                <span className="muted mono" style={{ fontSize: 11.5 }}>
-                  {JSON.stringify(ev.payload)}
-                </span>
-              </div>
-              <span className="small muted">{formatTimestamp(ev.committed_at)}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
+      </details>
     </div>
   );
 }

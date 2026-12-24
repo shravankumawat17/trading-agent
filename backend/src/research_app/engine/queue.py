@@ -454,6 +454,81 @@ class DurableQueue:
             )
             return res.rowcount == 1
 
+    def complete_task_in_tx(
+        self,
+        conn: Connection,
+        lease: TaskLease,
+        *,
+        now: datetime,
+        result_artifact_id: str | None = None,
+        actual_usage: BudgetDelta | None = None,
+    ) -> None:
+        """Verify run + lease fence and mark task SUCCEEDED inside an existing transaction."""
+        run_row = _lock_run(conn, lease.run_id)
+        if (
+            run_row is None
+            or RunStatus(run_row["status"]) in (RunStatus.CANCELLING, RunStatus.CANCELLED)
+            or RunStatus(run_row["status"]) in TERMINAL_RUN_STATES
+        ):
+            raise StaleFenceError("Run cancelled, terminal, or missing; discarding stale worker result")
+
+        task_row = (
+            conn.execute(select(run_tasks).where(run_tasks.c.id == lease.task_id).with_for_update())
+            .mappings()
+            .one_or_none()
+        )
+        if (
+            task_row is None
+            or task_row["status"] != TaskStatus.RUNNING.value
+            or task_row["lease_token"] != lease.lease_token
+        ):
+            raise StaleFenceError(f"Stale lease token for task {lease.task_id}")
+
+        conn.execute(
+            update(run_tasks)
+            .where(run_tasks.c.id == lease.task_id)
+            .values(
+                status=TaskStatus.SUCCEEDED.value,
+                lease_token=None,
+                lease_until=None,
+                result_artifact_id=result_artifact_id,
+            )
+        )
+        usage_dict = (
+            {
+                "model_calls": actual_usage.model_calls,
+                "model_tokens": actual_usage.model_tokens,
+                "provider_calls": actual_usage.provider_calls,
+            }
+            if actual_usage
+            else None
+        )
+        conn.execute(
+            update(task_attempts)
+            .where(task_attempts.c.lease_token == lease.lease_token)
+            .values(finished_at=now, usage=usage_dict)
+        )
+        if lease.reservation_id is not None:
+            vals: dict[str, Any] = {"status": "COMMITTED", "updated_at": now}
+            if actual_usage is not None:
+                vals.update(
+                    model_calls=actual_usage.model_calls,
+                    model_tokens=actual_usage.model_tokens,
+                    provider_calls=actual_usage.provider_calls,
+                )
+            conn.execute(
+                update(budget_reservations).where(budget_reservations.c.id == lease.reservation_id).values(**vals)
+            )
+
+        self._promote_dependents(conn, lease.run_id, lease.task_id)
+        _emit_event(
+            conn,
+            lease.run_id,
+            "task.succeeded",
+            {"task_id": lease.task_id, "attempt": lease.attempt_no, "artifact_id": result_artifact_id},
+            now,
+        )
+
     def complete_task(
         self,
         lease: TaskLease,
@@ -463,65 +538,12 @@ class DurableQueue:
         actual_usage: BudgetDelta | None = None,
     ) -> None:
         with self.engine.begin() as conn:
-            run_row = _lock_run(conn, lease.run_id)
-            if run_row is None or RunStatus(run_row["status"]) in (RunStatus.CANCELLING, RunStatus.CANCELLED):
-                raise StaleFenceError("Run cancelled or missing; discarding stale worker result")
-
-            task_row = (
-                conn.execute(select(run_tasks).where(run_tasks.c.id == lease.task_id).with_for_update())
-                .mappings()
-                .one_or_none()
-            )
-            if (
-                task_row is None
-                or task_row["status"] != TaskStatus.RUNNING.value
-                or task_row["lease_token"] != lease.lease_token
-            ):
-                raise StaleFenceError(f"Stale lease token for task {lease.task_id}")
-
-            conn.execute(
-                update(run_tasks)
-                .where(run_tasks.c.id == lease.task_id)
-                .values(
-                    status=TaskStatus.SUCCEEDED.value,
-                    lease_token=None,
-                    lease_until=None,
-                    result_artifact_id=result_artifact_id,
-                )
-            )
-            usage_dict = (
-                {
-                    "model_calls": actual_usage.model_calls,
-                    "model_tokens": actual_usage.model_tokens,
-                    "provider_calls": actual_usage.provider_calls,
-                }
-                if actual_usage
-                else None
-            )
-            conn.execute(
-                update(task_attempts)
-                .where(task_attempts.c.lease_token == lease.lease_token)
-                .values(finished_at=now, usage=usage_dict)
-            )
-            if lease.reservation_id is not None:
-                vals: dict[str, Any] = {"status": "COMMITTED", "updated_at": now}
-                if actual_usage is not None:
-                    vals.update(
-                        model_calls=actual_usage.model_calls,
-                        model_tokens=actual_usage.model_tokens,
-                        provider_calls=actual_usage.provider_calls,
-                    )
-                conn.execute(
-                    update(budget_reservations).where(budget_reservations.c.id == lease.reservation_id).values(**vals)
-                )
-
-            self._promote_dependents(conn, lease.run_id, lease.task_id)
-            _emit_event(
+            self.complete_task_in_tx(
                 conn,
-                lease.run_id,
-                "task.succeeded",
-                {"task_id": lease.task_id, "attempt": lease.attempt_no, "artifact_id": result_artifact_id},
-                now,
+                lease,
+                now=now,
+                result_artifact_id=result_artifact_id,
+                actual_usage=actual_usage,
             )
 
     def fail_task(

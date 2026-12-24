@@ -13,27 +13,45 @@ import { formatInr, formatTimestamp } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace-context";
 import { useInstrumentsState } from "@/lib/use-instruments";
 
+function currentLocalDatetime(): string {
+  const now = new Date();
+  const offset = now.getTimezoneOffset() * 60000;
+  return new Date(now.getTime() - offset).toISOString().slice(0, 16);
+}
+
 export default function PortfolioPage() {
   const { mode, health, resetDemo } = useWorkspace();
   const { items: instruments } = useInstrumentsState();
   const [entries, setEntries] = useState<EntryResult[]>([]);
   const [valuation, setValuation] = useState<PortfolioValuation | null>(null);
   const [valuationNote, setValuationNote] = useState<string | null>(null);
-  const [activePortfolioId, setActivePortfolioId] = useState<string>(DEMO_PORTFOLIO_ID);
-  const [instrumentId, setInstrumentId] = useState("EQ-A");
-  useEffect(() => {
-    if (mode !== "demo" && instruments.length && !instruments.some((i) => i.instrument_id === instrumentId)) {
-      setInstrumentId(instruments[0].instrument_id);
-    }
-  }, [mode, instruments, instrumentId]);
+  const [portfoliosList, setPortfoliosList] = useState<Array<{ id: string; title: string }>>([]);
+  const [activePortfolioId, setActivePortfolioId] = useState<string>("");
+  const [instrumentId, setInstrumentId] = useState("");
   const [kind, setKind] = useState<PortfolioEntry["kind"]>("buy");
-  const [quantity, setQuantity] = useState("4");
-  const [priceInr, setPriceInr] = useState("905");
-  const [feesInr, setFeesInr] = useState("10");
-  const [executedAt, setExecutedAt] = useState("2026-12-21T09:00");
+  const [quantity, setQuantity] = useState("");
+  const [priceInr, setPriceInr] = useState("");
+  const [feesInr, setFeesInr] = useState("");
+  const [executedAt, setExecutedAt] = useState(currentLocalDatetime);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (mode === "demo") {
+      setActivePortfolioId(DEMO_PORTFOLIO_ID);
+      setInstrumentId("EQ-A");
+      setQuantity("4");
+      setPriceInr("905");
+      setFeesInr("10");
+      setExecutedAt("2026-12-21T09:00");
+    } else if (mode === "live") {
+      setQuantity("");
+      setPriceInr("");
+      setFeesInr("");
+      setExecutedAt(currentLocalDatetime());
+    }
+  }, [mode]);
 
   const loadPortfolio = useCallback(async () => {
     setError(null);
@@ -51,14 +69,18 @@ export default function PortfolioPage() {
       const pListRes = await fetch("/api/v1/portfolios", { cache: "no-store" });
       if (pListRes.ok) {
         const pData = (await pListRes.json()) as { items?: Array<{ id: string; title: string }> };
-        if (pData.items && pData.items.length > 0) {
-          pid = pData.items[0].id;
-          setActivePortfolioId(pid);
+        const list = pData.items ?? [];
+        setPortfoliosList(list);
+        if (list.length > 0) {
+          if (!pid || !list.some((p) => p.id === pid)) {
+            pid = list[0].id;
+            setActivePortfolioId(pid);
+          }
         } else {
           setActivePortfolioId("");
           setEntries([]);
           setValuation(null);
-          setValuationNote("No portfolio created yet. Create a portfolio below to start recording external fills.");
+          setValuationNote("No portfolio created yet. Create a portfolio first to start recording external fills.");
           return;
         }
       }
@@ -89,18 +111,19 @@ export default function PortfolioPage() {
     loadPortfolio();
   }, [loadPortfolio]);
 
-  useEffect(() => {
-    if (mode === "live" && instruments.length > 0 && !instruments.some((i) => i.instrument_id === instrumentId)) {
-      const preferred = instruments.find((i) => i.instrument_id === "eq:NSE:INE002A01018") ?? instruments[0];
-      setInstrumentId(preferred.instrument_id);
-    }
-  }, [mode, instruments, instrumentId]);
-
   const handleRecord = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
     setError(null);
 
+    if (mode !== "demo" && !activePortfolioId) {
+      setError("Create or select a portfolio before recording a transaction.");
+      return;
+    }
+    if (!instrumentId.trim()) {
+      setError("Select a valid instrument ID before recording a transaction.");
+      return;
+    }
     if (!/^\d+(\.\d{1,4})?$/.test(quantity.trim()) || Number(quantity) <= 0) {
       setError("Quantity must be a positive decimal number.");
       return;
@@ -109,7 +132,8 @@ export default function PortfolioPage() {
       setError("Execution price must be a positive INR amount.");
       return;
     }
-    if (!/^\d+(\.\d{1,2})?$/.test(feesInr.trim()) || Number(feesInr) < 0) {
+    const cleanFees = feesInr.trim() === "" ? "0" : feesInr.trim();
+    if (!/^\d+(\.\d{1,2})?$/.test(cleanFees) || Number(cleanFees) < 0) {
       setError("Fees must be a non-negative INR amount.");
       return;
     }
@@ -119,7 +143,7 @@ export default function PortfolioPage() {
       kind,
       quantity: quantity.trim(),
       price_inr: priceInr.trim(),
-      fees_inr: feesInr.trim(),
+      fees_inr: cleanFees,
       executed_at: new Date(executedAt).toISOString(),
       original_entry_id: null,
       report_id: null,
@@ -179,7 +203,22 @@ export default function PortfolioPage() {
             }
             tone={valuation?.synthetic === false ? "positive" : valuation ? "warning" : "neutral"}
           />
-          {mode !== "demo" && (
+          {mode !== "demo" && portfoliosList.length > 0 && (
+            <select
+              aria-label="Active portfolio"
+              className="select"
+              style={{ width: "auto", minWidth: 160, height: 32 }}
+              value={activePortfolioId}
+              onChange={(e) => setActivePortfolioId(e.target.value)}
+            >
+              {portfoliosList.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+          )}
+          {mode !== "demo" && activePortfolioId && (
             <button
               type="button"
               className="btn btn-sm"
@@ -189,7 +228,7 @@ export default function PortfolioPage() {
                   const response = await fetch("/api/v1/portfolios", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ title: "My portfolio" }),
+                    body: JSON.stringify({ title: `Portfolio ${portfoliosList.length + 1}` }),
                   });
                   if (!response.ok) throw new Error(`HTTP ${response.status}`);
                   const result = (await response.json()) as { id: string };
@@ -201,7 +240,7 @@ export default function PortfolioPage() {
                 }
               }}
             >
-              Create portfolio
+              New portfolio
             </button>
           )}
           {mode === "demo" && (
@@ -221,6 +260,45 @@ export default function PortfolioPage() {
         </div>
       </div>
 
+      {mode !== "demo" && !activePortfolioId ? (
+        <section className="card stack" style={{ maxWidth: 540, padding: 24 }} aria-label="Create your first portfolio">
+          <h2 style={{ fontSize: 18 }}>Create a portfolio to track manual fills</h2>
+          <p className="small muted">
+            RupeeLens keeps your executed trades separate from AI research. Create a private portfolio first, then record buys, sells, or corrections.
+          </p>
+          {error && (
+            <div className="banner banner-negative" role="alert">
+              <span>{error}</span>
+            </div>
+          )}
+          <div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={async () => {
+                setError(null);
+                try {
+                  const response = await fetch("/api/v1/portfolios", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ title: "Portfolio 1" }),
+                  });
+                  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                  const result = (await response.json()) as { id: string };
+                  setActivePortfolioId(result.id);
+                  setFeedback("Portfolio created.");
+                  await loadPortfolio();
+                } catch {
+                  setError("Could not create portfolio.");
+                }
+              }}
+            >
+              Create portfolio
+            </button>
+          </div>
+        </section>
+      ) : (
+      <>
       {valuation ? (
         <section className="grid-4" aria-label="Portfolio valuation summary">
           <div className="kpi">
@@ -282,6 +360,10 @@ export default function PortfolioPage() {
             <p className="small muted">Manual ledger entry executed outside the app.</p>
           </div>
           <form onSubmit={handleRecord} className="stack" noValidate>
+            <fieldset
+              disabled={mode !== "demo" && !activePortfolioId}
+              style={{ border: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 14 }}
+            >
             <div className="grid-2">
               <div className="field">
                 <label htmlFor="tx-instrument">Instrument</label>
@@ -400,6 +482,7 @@ export default function PortfolioPage() {
                 {submitting ? "Recording…" : "Record Transaction"}
               </button>
             </div>
+            </fieldset>
           </form>
         </section>
 
@@ -497,6 +580,8 @@ export default function PortfolioPage() {
           </table>
         </div>
       </section>
+      </>
+      )}
     </div>
   );
 }

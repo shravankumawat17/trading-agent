@@ -1,8 +1,10 @@
 "use client";
 
+import { AnimatePresence } from "motion/react";
+import * as m from "motion/react-m";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import {
   IconBriefcase,
@@ -35,7 +37,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const toggleBtnRef = useRef<HTMLButtonElement>(null);
   const { mode, health, sessions, connectionError, refreshSessions, setPreferredMode } = useWorkspace();
+
+  const closeNav = useCallback(() => {
+    setNavOpen(false);
+    window.setTimeout(() => toggleBtnRef.current?.focus(), 0);
+  }, []);
+
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeNav();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [closeNav, navOpen]);
 
   useEffect(() => {
     const theme = window.localStorage.getItem("ira-theme-v3");
@@ -102,7 +119,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             : "negative"
           : "warning";
 
-  const closeNav = () => setNavOpen(false);
   const statusDotColor =
     connectionError && !health
       ? "var(--neg-fg)"
@@ -268,11 +284,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <header className="topbar">
           <div className="topbar-left">
             <button
+              ref={toggleBtnRef}
               type="button"
               className="sidebar-toggle-btn"
               onClick={toggleSidebar}
-              aria-expanded={!sidebarCollapsed}
-              aria-label={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+              aria-expanded={navOpen || !sidebarCollapsed}
+              aria-label={navOpen || !sidebarCollapsed ? "Toggle navigation menu" : "Show sidebar"}
               title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
             >
               <IconMenu size={16} />
@@ -290,26 +307,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {connectionError && (
-          <div
-            className="banner banner-negative"
-            role="alert"
-            style={{ margin: "12px 24px 0", flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}
-          >
-            <span>
-              <strong>Backend connection issue:</strong> {connectionError}
-            </span>
-            <div className="row" style={{ gap: 8 }}>
-              <button type="button" className="btn btn-sm" onClick={() => refreshSessions()}>
-                <IconRefresh size={13} />
-                <span>Retry API</span>
-              </button>
-              <button type="button" className="btn btn-sm" onClick={() => setPreferredMode("demo")}>
-                Switch to Demo
-              </button>
-            </div>
-          </div>
-        )}
+        <AnimatePresence>
+          {connectionError && (
+            <m.div
+              key="conn-error"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              className="banner banner-negative"
+              role="alert"
+              style={{ margin: "12px 24px 0", flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}
+            >
+              <span>
+                <strong>Backend connection issue:</strong> {connectionError}
+              </span>
+              <div className="row" style={{ gap: 8 }}>
+                <button type="button" className="btn btn-sm" onClick={() => refreshSessions()}>
+                  <IconRefresh size={13} />
+                  <span>Retry API</span>
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => setPreferredMode("demo")}>
+                  Switch to Demo
+                </button>
+              </div>
+            </m.div>
+          )}
+        </AnimatePresence>
 
         <main id="main-content" className={isChatRoute ? "content-flush" : "content"}>
           {children}

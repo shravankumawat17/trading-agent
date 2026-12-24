@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { createApiClient } from "@/api/client-wrapper/client";
 import type { AssetType, PortfolioValuation } from "@/api/client-wrapper/types";
 import { Badge } from "@/components/ui/Badge";
-import { AutoAnimateList, SplitTextReveal, TiltSpringCard } from "@/components/motion/MotionPrimitives";
+import { AutoAnimateList, TiltSpringCard } from "@/components/motion/MotionPrimitives";
 import {
   IconArrowRight,
   IconArrowUpRight,
@@ -121,13 +121,13 @@ export default function WorkspaceOverviewPage() {
     <div className="stack-lg">
       <div className="page-header">
         <div className="page-header-copy">
-          <SplitTextReveal as="h1" text="Indian Market & Research Overview" staggerMs={32} immediate />
+          <h1>Indian Market &amp; Research Overview</h1>
           <p className="small muted">
             {isPg
-              ? `Live PostgreSQL · Data: ${health?.data_provider ?? "synthetic"}${isUpstox ? ` (${health?.upstox_status ?? "checking"})` : ""} · AI: ${health?.model_provider ?? "nvidia"}.`
+              ? `Connected to local PostgreSQL · ${isUpstox ? `Upstox (${health?.upstox_status ?? "checking"})` : "Synthetic catalog"}`
               : mode === "live"
                 ? "Live API mode selected — check backend connection status in Settings."
-                : "Offline Demo mode active. Switch to Live API in Settings to query Upstox & Nemotron."}
+                : "Offline Demo mode active. Switch to Live API in Settings to connect to PostgreSQL."}
           </p>
         </div>
         <div className="page-actions">
@@ -142,148 +142,19 @@ export default function WorkspaceOverviewPage() {
         </div>
       </div>
 
-      {/* Asymmetric Executive Hero Row */}
-      <section className="workspace-hero-grid" aria-label="Portfolio and engine snapshot">
-        <div className="card card-featured stack" style={{ justifyContent: "space-between", gap: 20 }}>
-          <div className="row-between">
-            <span style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--accent)" }}>
-              Manual Portfolio Ledger
-            </span>
-            <Badge
-              label={
-                mode === "demo"
-                  ? "Synthetic Golden"
-                  : valuation && !valuation.synthetic
-                    ? "Live Upstox Marks"
-                    : isPg
-                      ? "PostgreSQL"
-                      : "Unavailable"
-              }
-              tone={valuation && !valuation.synthetic ? "positive" : "warning"}
-            />
-          </div>
-
-          <div className="stack" style={{ gap: 6 }}>
-            <div className="tabular" style={{ fontSize: "clamp(30px, 3vw, 40px)", fontWeight: 600, letterSpacing: "-0.035em", lineHeight: 1.08, color: "#ffffff" }}>
-              {valuation ? formatInr(valuation.market_value_inr) : entryCount === 0 && mode === "live" ? "No portfolio yet" : "Valuation unavailable"}
-            </div>
-            <div className="row" style={{ gap: 14 }}>
-              {valuation ? (
-                <>
-                  <span className="small tabular muted">
-                    Cost basis: {formatInr(valuation.cost_basis_inr)}
-                  </span>
-                  <span
-                    className="small tabular"
-                    style={{
-                      fontWeight: 600,
-                      color: pnlNum > 0 ? "var(--pos-fg)" : pnlNum < 0 ? "var(--neg-fg)" : "var(--text-secondary)",
-                    }}
-                  >
-                    {pnlNum > 0 ? "▲ " : pnlNum < 0 ? "▼ " : ""}
-                    {formatInr(valuation.unrealized_pnl_inr)} unrealized
-                  </span>
-                </>
-              ) : (
-                <span className="small muted">
-                  {portfolioError ?? "Create a portfolio and record external fills manually."}
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="row-between" style={{ paddingTop: 14, borderTop: "1px solid var(--border)" }}>
-            <span className="small muted">
-              {entryCount} recorded {entryCount === 1 ? "entry" : "entries"} · Read-only ledger
-            </span>
-            <Link
-              href="/portfolio"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                color: "var(--accent)",
-                fontSize: 13,
-                fontWeight: 600,
-                textDecoration: "none",
-              }}
-            >
-              <span>Inspect ledger</span>
-              <IconArrowRight size={14} />
-            </Link>
-          </div>
-        </div>
-
-        <TiltSpringCard className="card stack" maxTilt={3}>
-          <div className="row-between">
-            <h2>Engine &amp; Data Source</h2>
-            <Badge
-              label={
-                isPg
-                  ? isUpstox && health?.upstox_status !== "connected"
-                    ? `Upstox: ${health?.upstox_status ?? "check"}`
-                    : "Integrated"
-                  : mode === "live"
-                    ? health
-                      ? "Fixture API"
-                      : "Disconnected"
-                    : "Standalone Demo"
-              }
-              tone={
-                isPg
-                  ? isUpstox && health?.upstox_status !== "connected"
-                    ? "warning"
-                    : "positive"
-                  : mode === "live"
-                    ? health
-                      ? "info"
-                      : "negative"
-                    : "warning"
-              }
-            />
-          </div>
-
-          <div className="stack" style={{ gap: 10 }}>
-            <div className="row-between small" style={{ paddingBottom: 9, borderBottom: "1px solid var(--border)" }}>
-              <span className="muted">Persistence</span>
-              <strong>{isPg ? "PostgreSQL + Worker" : mode === "live" ? (health ? "Loopback Fixture API" : "Unreachable") : "Browser Local State"}</strong>
-            </div>
-            <div className="row-between small" style={{ paddingBottom: 9, borderBottom: "1px solid var(--border)" }}>
-              <span className="muted">DATA_PROVIDER</span>
-              <strong className="mono">{isPg || health ? (health?.data_provider ?? "synthetic") : mode === "demo" ? "synthetic (demo)" : "—"}</strong>
-            </div>
-            <div className="row-between small" style={{ paddingBottom: 9, borderBottom: "1px solid var(--border)" }}>
-              <span className="muted">MODEL_PROVIDER</span>
-              <strong className="mono">{isPg || health ? (health?.model_provider ?? "fake") : mode === "demo" ? "fake (demo)" : "—"}</strong>
-            </div>
-            <div className="row-between small">
-              <span className="muted">Catalog Identities</span>
-              <strong className="tabular">{instrumentsLoading ? "Loading…" : total.toLocaleString("en-IN")}</strong>
-            </div>
-          </div>
-
-          <div className="row-between" style={{ paddingTop: 10, borderTop: "1px solid var(--border)" }}>
-            <Link href="/settings" className="btn btn-sm">
-              <IconSettings size={14} />
-              <span>Data &amp; Upstox</span>
-            </Link>
-            <Link href="/research" className="btn btn-sm btn-primary">
-              <span>Ask AI Copilot</span>
-              <IconArrowRight size={14} />
-            </Link>
-          </div>
-        </TiltSpringCard>
-      </section>
-
-      {/* Live Indian Market Watchlist Table */}
+      {/* Live Indian Market Watchlist — FIRST on desktop and mobile so search & results appear in the first viewport */}
       <section className="card stack" aria-labelledby="universe-heading">
         <div className="row-between">
           <div>
             <h2 id="universe-heading">Indian Stock Market Watchlist</h2>
             <p className="small muted">
-              {isUpstox
-                ? `Showing ${total === 0 ? 0 : startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, total)} of ${total.toLocaleString("en-IN")} NSE & BSE stocks with live Upstox quotes.`
-                : "Select an instrument to inspect OHLC candlesticks, mutual fund NAV curves, metrics, and provenance."}
+              {instrumentsLoading
+                ? "Loading supported NSE & BSE instruments…"
+                : isUpstox
+                  ? searchQuery.trim() || exchangeFilter !== "all" || familyFilter !== "all"
+                    ? `Showing ${total === 0 ? 0 : startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, total)} of ${total.toLocaleString("en-IN")} matching instruments.`
+                    : `Showing ${total === 0 ? 0 : startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, total)} of ${total.toLocaleString("en-IN")} supported NSE & BSE cash equities and ETFs.`
+                  : "Select an instrument to inspect OHLC candlesticks, mutual fund NAV curves, metrics, and provenance."}
             </p>
           </div>
           <div className="row" style={{ gap: 10 }}>
@@ -376,98 +247,120 @@ export default function WorkspaceOverviewPage() {
               <tr>
                 <th>Symbol &amp; Company</th>
                 <th>Type</th>
-                <th className="num">Live Price (INR)</th>
+                <th className="num">Price (INR)</th>
                 <th className="num">Day Change</th>
-                <th>Status</th>
+                <th>Quote Status</th>
+                <th>Observed Time</th>
                 <th className="num">Actions</th>
               </tr>
             </thead>
             <tbody>
               {instrumentsLoading ? (
                 <tr>
-                  <td colSpan={6} className="muted" style={{ textAlign: "center", padding: 24 }}>
-                    Fetching live Indian market quotes…
+                  <td colSpan={7} className="muted" style={{ textAlign: "center", padding: 24 }}>
+                    Fetching Indian market quotes…
                   </td>
                 </tr>
               ) : filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="muted" style={{ textAlign: "center", padding: 24 }}>
-                    No instruments match the current filter or search.
+                  <td colSpan={7} className="muted" style={{ textAlign: "center", padding: 24 }}>
+                    <div className="stack" style={{ alignItems: "center", gap: 10 }}>
+                      <span>No instruments match the current filter or search.</span>
+                      {(searchQuery.trim() || exchangeFilter !== "all" || familyFilter !== "all") && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => {
+                            setSearchQuery("");
+                            setExchangeFilter("all");
+                            setFamilyFilter("all");
+                            setPage(1);
+                          }}
+                        >
+                          Clear search &amp; filters
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ) : (
-                filtered.map((inst) => (
-                  <tr key={inst.instrument_id}>
-                    <td>
-                      <Link
-                        href={`/assets/${encodeURIComponent(inst.instrument_id)}`}
-                        style={{ fontWeight: 600, color: "var(--text-primary)", textDecoration: "none" }}
-                      >
-                        {inst.symbol || inst.instrument_id}
-                      </Link>
-                      <div className="small muted">
-                        {inst.name && inst.name !== inst.symbol ? `${inst.name} · ` : ""}
-                        <span className="mono">{inst.instrument_id}</span>
-                      </div>
-                    </td>
-                    <td className="small muted">{ASSET_TYPE_LABELS[inst.asset_type]}</td>
-                    <td className="num tabular" style={{ fontWeight: 600 }}>
-                      {inst.latest_price_inr ? formatInr(inst.latest_price_inr) : "—"}
-                    </td>
-                    <td
-                      className="num tabular"
-                      style={{
-                        fontWeight: 600,
-                        color:
-                          inst.change_dir === "up"
-                            ? "var(--pos-fg)"
-                            : inst.change_dir === "down"
-                              ? "var(--neg-fg)"
-                              : "var(--text-muted)",
-                      }}
-                    >
-                      {inst.change_label || "—"}
-                    </td>
-                    <td>
-                      <Badge
-                        label={
-                          inst.status === "missing"
-                            ? "Quote on demand"
-                            : inst.status === "stale"
-                              ? "Market Closed"
-                              : inst.active
-                                ? "Live"
-                                : "Inactive"
-                        }
-                        tone={
-                          inst.status === "missing"
-                            ? "neutral"
-                            : inst.status === "stale"
-                              ? "info"
-                              : inst.active
-                                ? "positive"
-                                : "negative"
-                        }
-                      />
-                    </td>
-                    <td className="num">
-                      <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+                filtered.map((inst) => {
+                  const qStatus = inst.quote_status ?? (inst.status === "missing" ? "missing" : inst.status);
+                  const statusLabel =
+                    mode === "demo"
+                      ? inst.status === "stale"
+                        ? "Synthetic (Stale)"
+                        : "Synthetic"
+                      : qStatus === "current" || qStatus === "ok"
+                        ? "Current Quote"
+                        : qStatus === "stale"
+                          ? "Prior / Stale"
+                          : "Missing Quote";
+                  const statusTone =
+                    qStatus === "missing"
+                      ? "neutral"
+                      : qStatus === "stale"
+                        ? "warning"
+                        : mode === "demo"
+                          ? "info"
+                          : "positive";
+                  return (
+                    <tr key={inst.instrument_id}>
+                      <td>
                         <Link
                           href={`/assets/${encodeURIComponent(inst.instrument_id)}`}
-                          className="btn btn-sm"
+                          style={{ fontWeight: 600, color: "var(--text-primary)", textDecoration: "none" }}
                         >
-                          Chart
+                          {inst.symbol || inst.instrument_id}
                         </Link>
-                        <Link
-                          href={`/research?prompt=${encodeURIComponent(`Analyze ${inst.name || inst.symbol || inst.instrument_id} (${inst.instrument_id}) with current price, key risks, and suitability.`)}`}
-                          className="btn btn-sm btn-primary"
-                        >
-                          Ask AI
-                        </Link>
-                      </div>
-                    </td>
-                  </tr>
-                ))
+                        <div className="small muted">
+                          {inst.name && inst.name !== inst.symbol ? `${inst.name} · ` : ""}
+                          <span className="mono">{inst.instrument_id}</span>
+                        </div>
+                      </td>
+                      <td className="small muted">{ASSET_TYPE_LABELS[inst.asset_type]}</td>
+                      <td className="num tabular" style={{ fontWeight: 600 }}>
+                        {inst.latest_price_inr ? formatInr(inst.latest_price_inr) : "—"}
+                      </td>
+                      <td
+                        className="num tabular"
+                        style={{
+                          fontWeight: 600,
+                          color:
+                            inst.change_dir === "up"
+                              ? "var(--pos-fg)"
+                              : inst.change_dir === "down"
+                                ? "var(--neg-fg)"
+                                : "var(--text-muted)",
+                        }}
+                      >
+                        {inst.change_label && inst.change_label !== "—" ? inst.change_label : "Unavailable"}
+                      </td>
+                      <td>
+                        <Badge label={statusLabel} tone={statusTone} />
+                      </td>
+                      <td className="small muted tabular">
+                        {inst.as_of ? formatTimestamp(inst.as_of) : "—"}
+                      </td>
+                      <td className="num">
+                        <div className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+                          <Link
+                            href={`/assets/${encodeURIComponent(inst.instrument_id)}`}
+                            className="btn btn-sm"
+                          >
+                            Chart
+                          </Link>
+                          <Link
+                            href={`/research?instrumentId=${encodeURIComponent(inst.instrument_id)}&name=${encodeURIComponent(inst.name || inst.symbol || inst.instrument_id)}&exchange=${encodeURIComponent(inst.instrument_id.split(":")[1] || "")}&prompt=${encodeURIComponent(`Analyze ${inst.name || inst.symbol || inst.instrument_id} (${inst.instrument_id}) with current price, key risks, and suitability.`)}`}
+                            className="btn btn-sm"
+                          >
+                            Ask AI
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -494,6 +387,150 @@ export default function WorkspaceOverviewPage() {
             </div>
           </div>
         )}
+      </section>
+
+      {/* Portfolio Summary & Collapsible Diagnostics (below the primary market watchlist) */}
+      <section className="workspace-hero-grid" aria-label="Portfolio and system summary">
+        <div className="card card-featured stack" style={{ justifyContent: "space-between", gap: 18 }}>
+          <div className="row-between">
+            <span style={{ fontSize: 11.5, fontWeight: 600, letterSpacing: "0.06em", textTransform: "uppercase", color: "#ddd6fe" }}>
+              Manual Portfolio Ledger
+            </span>
+            <Badge
+              label={
+                mode === "demo"
+                  ? "Demo Sample"
+                  : valuation && !valuation.synthetic
+                    ? "Live Marks"
+                    : entryCount === 0
+                      ? "Empty"
+                      : "Unavailable"
+              }
+              tone={valuation && !valuation.synthetic ? "positive" : "neutral"}
+            />
+          </div>
+
+          <div className="stack" style={{ gap: 6 }}>
+            <div className="tabular" style={{ fontSize: "clamp(28px, 3vw, 38px)", fontWeight: 600, letterSpacing: "-0.035em", lineHeight: 1.08, color: "#ffffff" }}>
+              {valuation ? formatInr(valuation.market_value_inr) : entryCount === 0 && mode === "live" ? "No portfolio yet" : "Valuation unavailable"}
+            </div>
+            <div className="row" style={{ gap: 14 }}>
+              {valuation ? (
+                <>
+                  <span className="small tabular muted">
+                    Cost basis: {formatInr(valuation.cost_basis_inr)}
+                  </span>
+                  <span
+                    className="small tabular"
+                    style={{
+                      fontWeight: 600,
+                      color: pnlNum > 0 ? "#34d399" : pnlNum < 0 ? "#fb7185" : "#d4d4d8",
+                    }}
+                  >
+                    {pnlNum > 0 ? "▲ " : pnlNum < 0 ? "▼ " : ""}
+                    {formatInr(valuation.unrealized_pnl_inr)} unrealized
+                  </span>
+                </>
+              ) : (
+                <span className="small muted">
+                  {portfolioError ?? "Create a portfolio to track manual external fills."}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="row-between" style={{ paddingTop: 14, borderTop: "1px solid rgba(255,255,255,0.14)" }}>
+            <span className="small muted">
+              {entryCount} recorded {entryCount === 1 ? "entry" : "entries"} · Read-only ledger
+            </span>
+            <Link
+              href="/portfolio"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                color: "#ddd6fe",
+                fontSize: 13,
+                fontWeight: 600,
+                textDecoration: "none",
+              }}
+            >
+              <span>{entryCount === 0 && mode === "live" ? "Create portfolio" : "Inspect ledger"}</span>
+              <IconArrowRight size={14} />
+            </Link>
+          </div>
+        </div>
+
+        <TiltSpringCard className="card stack" maxTilt={3}>
+          <div className="row-between">
+            <h2>Market &amp; AI Status</h2>
+            <Badge
+              label={
+                isPg
+                  ? isUpstox && health?.upstox_status !== "connected"
+                    ? `Upstox: ${health?.upstox_status ?? "check"}`
+                    : "Connected"
+                  : mode === "live"
+                    ? health
+                      ? "Fixture API"
+                      : "Disconnected"
+                    : "Demo Mode"
+              }
+              tone={
+                isPg
+                  ? isUpstox && health?.upstox_status !== "connected"
+                    ? "warning"
+                    : "positive"
+                  : mode === "live"
+                    ? health
+                      ? "info"
+                      : "negative"
+                    : "warning"
+              }
+            />
+          </div>
+
+          <p className="small muted" style={{ margin: 0 }}>
+            {isUpstox
+              ? "Quotes and daily history are read from your authorized Upstox connection. Restricted data stays on local inference."
+              : "Operating on offline synthetic fixtures. Connect Upstox in Settings for live market quotes."}
+          </p>
+
+          <details style={{ fontSize: 12.5 }}>
+            <summary style={{ cursor: "pointer", fontWeight: 600, color: "var(--accent)" }}>
+              System &amp; Provider Diagnostics
+            </summary>
+            <div className="stack" style={{ gap: 8, marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+              <div className="row-between small">
+                <span className="muted">Storage</span>
+                <strong>{isPg ? "Local PostgreSQL + Worker" : mode === "live" ? "Fixture API" : "Browser State"}</strong>
+              </div>
+              <div className="row-between small">
+                <span className="muted">Market Feed</span>
+                <strong className="mono">{isPg || health ? (health?.data_provider ?? "synthetic") : "demo"}</strong>
+              </div>
+              <div className="row-between small">
+                <span className="muted">Configured Model</span>
+                <strong className="mono">{isPg || health ? (health?.model_provider ?? "fake") : "demo"}</strong>
+              </div>
+              <div className="row-between small">
+                <span className="muted">Supported Matches</span>
+                <strong className="tabular">{instrumentsLoading ? "Loading…" : total.toLocaleString("en-IN")}</strong>
+              </div>
+            </div>
+          </details>
+
+          <div className="row-between" style={{ paddingTop: 10, borderTop: "1px solid var(--border)" }}>
+            <Link href="/settings" className="btn btn-sm">
+              <IconSettings size={14} />
+              <span>Settings</span>
+            </Link>
+            <Link href="/research" className="btn btn-sm">
+              <span>New Research</span>
+              <IconArrowRight size={14} />
+            </Link>
+          </div>
+        </TiltSpringCard>
       </section>
 
       {/* Recent Sessions */}

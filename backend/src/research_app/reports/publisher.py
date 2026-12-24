@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Engine, insert, select, update
 
 from research_app.contracts import ResearchReport, RunStatus, Stage
 from research_app.db.schema import claims_table, report_versions, research_runs, run_events
+from research_app.engine.queue import BudgetDelta, StaleFenceError, TaskLease
 from research_app.evidence.verifier import VerificationResult
+
+if TYPE_CHECKING:
+    from research_app.engine.queue import DurableQueue
 
 
 class PublicationRejectedError(RuntimeError):
@@ -26,8 +30,12 @@ def publish_report(
     verification: VerificationResult,
     now: datetime,
     allow_partial: bool = False,
+    queue: DurableQueue | None = None,
+    lease: TaskLease | None = None,
+    result_artifact_id: str | None = None,
+    actual_usage: BudgetDelta | None = None,
 ) -> tuple[str, bool]:
-    """Atomically verify-gate and persist an immutable report version.
+    """Atomically verify-gate, complete final task (if leased), and persist an immutable report version.
 
     Returns `(report_digest, created)`. Replaying an identical version is idempotent
     and returns `(existing_digest, False)`.
@@ -50,6 +58,19 @@ def publish_report(
         )
         if run_row is None:
             raise KeyError("Run not found")
+        if RunStatus(run_row["status"]) in (RunStatus.CANCELLING, RunStatus.CANCELLED):
+            raise StaleFenceError(f"Run {run_id} is {run_row['status']}; refusing report publication")
+
+        if lease is not None:
+            if queue is None:
+                raise ValueError("queue is required when completing a leased task during publication")
+            queue.complete_task_in_tx(
+                conn,
+                lease,
+                now=now,
+                result_artifact_id=result_artifact_id,
+                actual_usage=actual_usage,
+            )
 
         existing = conn.execute(
             select(report_versions.c.report_digest).where(
