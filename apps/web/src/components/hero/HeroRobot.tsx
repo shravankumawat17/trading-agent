@@ -5,8 +5,6 @@ import { useEffect, useRef, useState } from "react";
 const SPLINE_SCRIPT_URL = "https://unpkg.com/@splinetool/viewer@1.9.54/build/spline-viewer.js";
 const SPLINE_SCENE_URL = "https://prod.spline.design/kZDDjO5HuC9GJUM2/scene.splinecode";
 
-type RobotState = "loading" | "ready" | "fallback";
-
 function hasWebGL(): boolean {
   try {
     const canvas = document.createElement("canvas");
@@ -42,100 +40,84 @@ function hideSplineWatermark(viewer: HTMLElement) {
 
 export function HeroRobot() {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<RobotState>("loading");
+  const [fallback, setFallback] = useState(false);
 
   useEffect(() => {
     if (!hasWebGL()) {
-      setState("fallback");
+      setFallback(true);
       return;
     }
 
     let cancelled = false;
     let shadowObserver: MutationObserver | null = null;
-    setState("loading");
 
     const mountViewer = () => {
       if (cancelled || !containerRef.current) return;
       const host = containerRef.current;
-      host.innerHTML = "";
 
-      const viewer = document.createElement("spline-viewer");
-      viewer.setAttribute("url", SPLINE_SCENE_URL);
-      viewer.setAttribute("aria-label", "Interactive 3D investment research assistant");
-      viewer.className = "hero-spline-viewer";
-      host.appendChild(viewer);
+      let viewer = host.querySelector<HTMLElement>("spline-viewer");
+      if (!viewer) {
+        viewer = document.createElement("spline-viewer");
+        viewer.setAttribute("url", SPLINE_SCENE_URL);
+        viewer.setAttribute("aria-label", "Interactive 3D investment research assistant");
+        viewer.className = "hero-spline-viewer";
+        viewer.style.width = "100%";
+        viewer.style.height = "100%";
+        viewer.style.display = "block";
+        host.appendChild(viewer);
+      }
 
       hideSplineWatermark(viewer);
       if (viewer.shadowRoot) {
-        shadowObserver = new MutationObserver(() => hideSplineWatermark(viewer));
+        shadowObserver = new MutationObserver(() => {
+          if (viewer) hideSplineWatermark(viewer);
+        });
         shadowObserver.observe(viewer.shadowRoot, { childList: true, subtree: true });
       }
 
-      const loadTimer = window.setTimeout(() => {
-        if (!cancelled) {
-          setState((prev) => (prev === "loading" ? "fallback" : prev));
-        }
-      }, 10000);
-
       viewer.addEventListener("load-complete", () => {
-        window.clearTimeout(loadTimer);
-        hideSplineWatermark(viewer);
-        if (!cancelled) setState("ready");
+        if (viewer) hideSplineWatermark(viewer);
       });
     };
 
-    if (typeof customElements !== "undefined" && customElements.get("spline-viewer")) {
-      mountViewer();
-      return () => {
-        cancelled = true;
-        shadowObserver?.disconnect();
-      };
-    }
-
-    let script = document.querySelector<HTMLScriptElement>('script[data-spline-viewer="1.9.54"]');
-    const onLoad = () => {
-      if (!cancelled) mountViewer();
-    };
-    const onError = () => {
-      if (!cancelled) setState("fallback");
-    };
-
-    if (!script) {
-      script = document.createElement("script");
+    if (!document.querySelector('script[data-spline-viewer="1.9.54"]')) {
+      const script = document.createElement("script");
       script.type = "module";
       script.src = SPLINE_SCRIPT_URL;
       script.dataset.splineViewer = "1.9.54";
-      script.addEventListener("load", onLoad, { once: true });
-      script.addEventListener("error", onError, { once: true });
+      script.addEventListener(
+        "error",
+        () => {
+          if (!cancelled) setFallback(true);
+        },
+        { once: true },
+      );
       document.head.appendChild(script);
-    } else {
-      script.addEventListener("load", onLoad, { once: true });
-      script.addEventListener("error", onError, { once: true });
     }
 
-    const failSafe = window.setTimeout(() => {
-      if (!cancelled && !(typeof customElements !== "undefined" && customElements.get("spline-viewer"))) {
-        setState("fallback");
+    if (typeof customElements !== "undefined") {
+      if (customElements.get("spline-viewer")) {
+        mountViewer();
+      } else {
+        customElements.whenDefined("spline-viewer").then(() => {
+          if (!cancelled) mountViewer();
+        });
       }
-    }, 7000);
+    } else {
+      setFallback(true);
+    }
 
     return () => {
       cancelled = true;
-      window.clearTimeout(failSafe);
       shadowObserver?.disconnect();
-      script?.removeEventListener("load", onLoad);
-      script?.removeEventListener("error", onError);
     };
   }, []);
 
   return (
     <div className="hero-robot-stage" aria-hidden="true">
       <div className="hero-robot-aura" />
-      <div
-        ref={containerRef}
-        className={`hero-robot-canvas ${state === "ready" ? "is-ready" : ""}`}
-      />
-      {state === "fallback" && (
+      <div ref={containerRef} className="hero-robot-canvas" />
+      {fallback && (
         <div className="hero-robot-fallback">
           <div className="hero-robot-fallback-ring" />
           <div className="hero-robot-fallback-core" />
