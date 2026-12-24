@@ -246,6 +246,7 @@ export default function WorkspaceOverviewPage() {
         </div>
 
         <form className="ai-hero-form" onSubmit={handleHeroSubmit}>
+          <IconSearch size={16} className="ai-hero-search-icon" />
           <input
             type="text"
             className="ai-hero-input"

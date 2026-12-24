@@ -1267,11 +1267,11 @@ class IntegratedService:
         }
         ledger = [e.entry for e in entries if e.entry.kind != "reversal" and e.id not in reversed_ids]
         live = self._data_provider() == "upstox"
-        as_of = utc_now() if live else self.fixture_clock.now()
+        fixture_ids = {ident for ident, _, _, _ in FIXTURE_INSTRUMENTS}
         if live and ledger:
             from .market_data import current_quotes
 
-            # Require live marks only for instruments with a non-zero net open position.
+            # Require live marks only for non-fixture instruments with a non-zero net open position.
             net_qty: dict[str, Decimal] = {}
             for e in ledger:
                 delta = e.quantity or Decimal(0)
@@ -1280,30 +1280,48 @@ class IntegratedService:
                 elif e.kind == "sell":
                     net_qty[e.instrument_id] = net_qty.get(e.instrument_id, Decimal(0)) - delta
             open_ids = {iid for iid, qty in net_qty.items() if qty > 0}
+            live_open_ids = open_ids - fixture_ids
+            synthetic_open_ids = open_ids & fixture_ids
             if not open_ids:
-                result = value_portfolio_ledger(ledger, [], as_of)
+                result = value_portfolio_ledger(ledger, [], utc_now())
                 return result.model_copy(update={"synthetic": False})
-            observations = current_quotes(open_ids)
-            as_of = utc_now()
-            marks = [
-                PriceMark(
-                    instrument_id=o.instrument_id,
-                    price_inr=o.value,
-                    observed_at=o.observed_at,
-                    status=o.status,
-                    evidence_id=o.evidence.evidence_id,
-                )
-                for o in observations
-                if o.kind == "quote" and o.value is not None
-            ]
-            if any(m.status != DataStatus.OK for m in marks) or {m.instrument_id for m in marks} != open_ids:
-                raise ValueError("Current portfolio marks are missing or stale; valuation unavailable")
-            with self.engine.begin() as conn:
-                for mark in marks:
-                    ident = hashlib.sha256(mark.model_dump_json().encode()).hexdigest()
-                    conn.execute(pg_insert(price_marks).values(id=ident, **mark.model_dump()).on_conflict_do_nothing())
-            result = value_portfolio_ledger(ledger, marks, as_of)
-            return result.model_copy(update={"synthetic": False})
+            if live_open_ids:
+                observations = current_quotes(live_open_ids)
+                as_of = utc_now()
+                marks = [
+                    PriceMark(
+                        instrument_id=o.instrument_id,
+                        price_inr=o.value,
+                        observed_at=o.observed_at,
+                        status=o.status,
+                        evidence_id=o.evidence.evidence_id,
+                    )
+                    for o in observations
+                    if o.kind == "quote" and o.value is not None
+                ]
+                if any(m.status != DataStatus.OK for m in marks) or {m.instrument_id for m in marks} != live_open_ids:
+                    raise ValueError("Current portfolio marks are missing or stale; valuation unavailable")
+                with self.engine.begin() as conn:
+                    for mark in marks:
+                        ident = hashlib.sha256(mark.model_dump_json().encode()).hexdigest()
+                        conn.execute(pg_insert(price_marks).values(id=ident, **mark.model_dump()).on_conflict_do_nothing())
+                if synthetic_open_ids:
+                    with self.engine.connect() as conn:
+                        mark_rows = conn.execute(select(price_marks)).mappings().all()
+                    marks.extend(
+                        PriceMark(
+                            instrument_id=r["instrument_id"],
+                            price_inr=r["price_inr"],
+                            observed_at=r["observed_at"],
+                            status=DataStatus(r["status"]),
+                            evidence_id=r["evidence_id"],
+                        )
+                        for r in mark_rows
+                        if r["instrument_id"] in synthetic_open_ids
+                    )
+                result = value_portfolio_ledger(ledger, marks, as_of)
+                return result.model_copy(update={"synthetic": bool(synthetic_open_ids)})
+        as_of = self.fixture_clock.now()
         # Load latest persisted marks from PostgreSQL
         with self.engine.connect() as conn:
             mark_rows = conn.execute(select(price_marks)).mappings().all()

@@ -13,7 +13,6 @@ const config: NextConfig = {
     const base = backend.replace(/\/$/, "");
     return [
       { source: "/health", destination: `${base}/health` },
-      { source: "/api/v1/:path*", destination: `${base}/api/v1/:path*` },
     ];
   },
 };

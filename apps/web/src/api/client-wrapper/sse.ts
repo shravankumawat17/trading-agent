@@ -82,15 +82,24 @@ export async function streamRunEvents({
 }: StreamOptions): Promise<void> {
   onStateChange?.("connecting");
   const url = `/api/v1/runs/${encodeURIComponent(runId)}/stream?after=${encodeURIComponent(String(afterSeq))}`;
-  const response = await fetch(url, {
-    method: "GET",
-    headers: {
-      Accept: "text/event-stream",
-      "Last-Event-ID": String(afterSeq),
-    },
-    signal,
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "GET",
+      headers: {
+        Accept: "text/event-stream",
+        "Last-Event-ID": String(afterSeq),
+      },
+      signal,
+      cache: "no-store",
+    });
+  } catch (err) {
+    if ((err instanceof DOMException && err.name === "AbortError") || signal?.aborted) {
+      return;
+    }
+    onStateChange?.("error");
+    return;
+  }
   if (!response.ok || !response.body) {
     onStateChange?.("error");
     return;

@@ -9,7 +9,7 @@ import type { AssetSeries, AssetType, CandidateDecision } from "@/api/client-wra
 import { AssetChart } from "@/components/charts/AssetChart";
 import { SideAiPanel } from "@/components/research/SideAiPanel";
 import { Badge } from "@/components/ui/Badge";
-import { IconSparkles } from "@/components/ui/Icons";
+import { IconSearch, IconSparkles } from "@/components/ui/Icons";
 import { demoAdapter } from "@/lib/demo-adapter";
 import { DEMO_EVIDENCE } from "@/lib/demo-fixtures";
 import {
@@ -654,18 +654,31 @@ export default function AssetWorkspacePage() {
               ? "Loading stocks…"
               : `${watchlistTotal.toLocaleString("en-IN")} tracked instruments`}
           </p>
-          <input
-            type="search"
-            className="input"
-            value={watchlistQuery}
-            onChange={(e) => {
-              setWatchlistQuery(e.target.value);
-              setWatchlistPage(1);
-            }}
-            placeholder="Search all stocks by name or ISIN…"
-            aria-label="Search instrument universe"
-            style={{ minHeight: 32, fontSize: 12.5 }}
-          />
+          <div style={{ position: "relative" }}>
+            <IconSearch
+              size={13}
+              style={{
+                position: "absolute",
+                left: 10,
+                top: "50%",
+                transform: "translateY(-50%)",
+                color: "var(--text-muted)",
+                pointerEvents: "none",
+              }}
+            />
+            <input
+              type="search"
+              className="input"
+              value={watchlistQuery}
+              onChange={(e) => {
+                setWatchlistQuery(e.target.value);
+                setWatchlistPage(1);
+              }}
+              placeholder="Search all stocks by name or ISIN…"
+              aria-label="Search instrument universe"
+              style={{ paddingLeft: 29, minHeight: 32, fontSize: 12.5 }}
+            />
+          </div>
           <select
             aria-label="Filter universe by asset category"
             className="select"

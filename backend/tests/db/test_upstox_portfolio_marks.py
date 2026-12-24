@@ -35,3 +35,19 @@ def test_missing_live_mark_rejects_valuation(monkeypatch):
             service.portfolio_summary(portfolio.id)
     finally:
         service.close()
+
+
+@pytest.mark.skipif(not os.getenv("TEST_DATABASE_URL"), reason="PostgreSQL test database required")
+def test_golden_synthetic_portfolio_values_under_upstox_mode(monkeypatch):
+    from research_app.runtime.service import GOLDEN_PORTFOLIO_ID
+
+    service = IntegratedService(os.environ["TEST_DATABASE_URL"])
+    try:
+        service.ensure_initialized(seed_golden=True)
+        monkeypatch.setenv("DATA_PROVIDER", "upstox")
+        summary = service.portfolio_summary(GOLDEN_PORTFOLIO_ID)
+        assert summary.synthetic is True
+        assert summary.market_value_inr >= 3700
+        assert summary.cost_basis_inr >= 3630
+    finally:
+        service.close()

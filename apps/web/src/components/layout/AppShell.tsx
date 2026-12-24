@@ -31,6 +31,7 @@ import {
   IconTrendingUp,
   IconX,
 } from "@/components/ui/Icons";
+import { DEMO_INSTRUMENTS } from "@/lib/demo-fixtures";
 import { formatTimestamp } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace-context";
 
@@ -57,6 +58,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [instrumentMatches, setInstrumentMatches] = useState<
+    Array<{ instrument_id: string; name: string; symbol?: string; exchange?: string; asset_type?: string }>
+  >([]);
+  const [instrumentSearching, setInstrumentSearching] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [autoMinimizeSidebar, setAutoMinimizeSidebar] = useState(true);
   const toggleBtnRef = useRef<HTMLButtonElement>(null);
@@ -152,9 +157,74 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (searchOpen) {
       setSearchQuery("");
+      setInstrumentMatches([]);
       window.setTimeout(() => searchInputRef.current?.focus(), 0);
     }
   }, [searchOpen]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setInstrumentMatches([]);
+      setInstrumentSearching(false);
+      return;
+    }
+    if (mode === "demo") {
+      const ql = q.toLowerCase();
+      setInstrumentMatches(
+        DEMO_INSTRUMENTS.filter(
+          (i) => i.instrument_id.toLowerCase().includes(ql) || i.name.toLowerCase().includes(ql),
+        )
+          .slice(0, 6)
+          .map((i) => ({
+            instrument_id: i.instrument_id,
+            name: i.name,
+            exchange: "NSE",
+            asset_type: i.asset_type,
+          })),
+      );
+      setInstrumentSearching(false);
+      return;
+    }
+    const controller = new AbortController();
+    setInstrumentSearching(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          paginate: "1",
+          page: "1",
+          page_size: "6",
+          with_quotes: "0",
+          q,
+        });
+        const res = await fetch(`/api/v1/instruments?${params.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            items?: Array<{
+              instrument_id: string;
+              name: string;
+              symbol?: string;
+              exchange?: string;
+              asset_type?: string;
+            }>;
+          };
+          setInstrumentMatches(data.items ?? []);
+        }
+      } catch {
+        // Ignore aborted or transient fetch errors during typing
+      } finally {
+        setInstrumentSearching(false);
+      }
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [mode, searchOpen, searchQuery]);
 
   useEffect(() => {
     const theme = window.localStorage.getItem("ira-theme-v3");
@@ -545,7 +615,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
-                if (filteredNav.length > 0) {
+                if (instrumentMatches.length > 0) {
+                  navigateFromSearch(`/assets/${encodeURIComponent(instrumentMatches[0].instrument_id)}`);
+                } else if (filteredNav.length > 0) {
                   navigateFromSearch(filteredNav[0].href);
                 } else if (filteredSessions.length > 0) {
                   navigateFromSearch(`/sessions/${encodeURIComponent(filteredSessions[0].id)}`);
@@ -607,7 +679,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           {searchQuery.trim() && (
             <>
-              <div className="cmdk-group-label">Market Explorer</div>
+              <div className="cmdk-group-label">
+                Stocks &amp; ETFs {instrumentSearching ? "· Searching…" : ""}
+              </div>
+              {instrumentMatches.map((item) => (
+                <button
+                  key={item.instrument_id}
+                  type="button"
+                  className="cmdk-item"
+                  onClick={() => navigateFromSearch(`/assets/${encodeURIComponent(item.instrument_id)}`)}
+                >
+                  <span className="cmdk-item-left">
+                    <IconTrendingUp size={14} style={{ opacity: 0.75, flexShrink: 0 }} />
+                    <span className="nav-session-title">
+                      {item.symbol ? `${item.symbol} · ${item.name}` : item.name}
+                    </span>
+                  </span>
+                  <span className="cmdk-item-meta">{item.exchange ?? item.asset_type ?? "NSE"}</span>
+                </button>
+              ))}
               <button
                 type="button"
                 className="cmdk-item"
@@ -623,6 +713,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
             </>
           )}
+        </div>
+
+        <div className="cmdk-footer">
+          <span>Type to filter stocks, workspaces, or sessions</span>
+          <span>↵ Open · Esc Close</span>
         </div>
       </div>
     </div>
@@ -949,9 +1044,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 onClick={() => setSearchOpen(true)}
                 aria-label="Search stocks, ETFs, or sessions (Ctrl+K)"
               >
-                <IconSearch size={14} />
+                <IconSearch size={14} className="topnav-search-icon" />
                 <span className="topnav-search-label">Search stocks, sessions…</span>
-                <kbd className="topnav-search-kbd">⌘K</kbd>
+                <kbd className="topnav-search-kbd">Ctrl K</kbd>
               </button>
 
               <NotificationBell />

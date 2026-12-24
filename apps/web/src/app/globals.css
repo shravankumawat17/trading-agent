@@ -1506,39 +1506,55 @@ a:hover {
   align-items: center;
   gap: 8px;
   height: 34px;
-  min-width: 210px;
-  padding: 0 10px 0 12px;
-  border-radius: var(--radius-md);
+  min-width: 224px;
+  padding: 0 8px 0 13px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--bg-subtle);
+  background: var(--bg-elevated);
   color: var(--text-muted);
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+  box-shadow: inset 0 1px 2px rgba(17, 24, 39, 0.03);
+  transition: background 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
 }
 
 .topnav-search-pill:hover {
   background: var(--bg-surface);
-  border-color: var(--border-strong);
+  border-color: var(--accent-border);
   color: var(--text-primary);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.topnav-search-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: color 140ms var(--ease-out);
+}
+
+.topnav-search-pill:hover .topnav-search-icon {
+  color: var(--accent);
 }
 
 .topnav-search-label {
   flex: 1;
   text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topnav-search-kbd {
   font-family: var(--font-mono-family);
-  font-size: 10.5px;
-  padding: 1px 5px;
-  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--bg-surface);
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 
 .topnav-mega-menu {
@@ -1705,22 +1721,22 @@ a:hover {
 .cmdk-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(17, 24, 39, 0.45);
-  backdrop-filter: blur(2px);
+  background: rgba(17, 24, 39, 0.48);
+  backdrop-filter: blur(4px);
   z-index: 90;
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 84px 16px 24px;
+  padding: 80px 16px 24px;
 }
 
 .cmdk-dialog {
   width: 100%;
-  max-width: 540px;
+  max-width: 560px;
   background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 24px 48px -12px rgba(17, 24, 39, 0.22), 0 0 0 1px rgba(17, 24, 39, 0.04);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1730,9 +1746,9 @@ a:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 16px;
+  padding: 13px 16px;
   border-bottom: 1px solid var(--border);
-  color: var(--text-muted);
+  color: var(--accent);
 }
 
 .cmdk-input {
@@ -1741,12 +1757,18 @@ a:hover {
   background: transparent;
   color: var(--text-primary);
   font-family: inherit;
-  font-size: 14px;
+  font-size: 14.5px;
+  font-weight: 500;
   outline: none;
 }
 
+.cmdk-input::placeholder {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
 .cmdk-list {
-  max-height: 340px;
+  max-height: 360px;
   overflow-y: auto;
   padding: 8px;
   display: flex;
@@ -1769,7 +1791,7 @@ a:hover {
   justify-content: space-between;
   gap: 10px;
   width: 100%;
-  padding: 9px 10px;
+  padding: 9px 11px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1778,11 +1800,14 @@ a:hover {
   font-size: 13px;
   text-align: left;
   cursor: pointer;
-  transition: background 110ms var(--ease-out);
+  transition: background 110ms var(--ease-out), color 110ms var(--ease-out);
 }
 
-.cmdk-item:hover {
-  background: var(--bg-subtle);
+.cmdk-item:hover,
+.cmdk-item:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent);
+  outline: none;
 }
 
 .cmdk-item-left {
@@ -1793,9 +1818,25 @@ a:hover {
 }
 
 .cmdk-item-meta {
-  font-size: 11.5px;
+  font-size: 11px;
+  font-weight: 600;
   color: var(--text-muted);
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
   flex-shrink: 0;
+}
+
+.cmdk-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 11px;
 }
 
 .topbar-left {
@@ -2307,6 +2348,14 @@ p {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .checkbox-grid {
@@ -3136,7 +3185,8 @@ p {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
   gap: 0;
-  height: calc(100vh - var(--topbar-height));
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -3726,13 +3776,13 @@ th.num {
   .chat-studio-shell {
     grid-template-columns: minmax(0, 1fr);
     height: auto;
-    min-height: calc(100vh - var(--topbar-height));
+    min-height: 100%;
     overflow: visible;
   }
 
   .chat-main-pane {
     height: auto;
-    min-height: calc(100vh - var(--topbar-height));
+    min-height: 100%;
     overflow: visible;
   }
 
@@ -5940,20 +5990,34 @@ html.lenis body {
 .ai-hero-form {
   display: flex;
   align-items: center;
-  gap: 8px;
-  background: rgba(17, 24, 39, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  gap: 10px;
+  background: rgba(17, 24, 39, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: var(--radius-md);
   padding: 6px 6px 6px 14px;
+  transition: border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out), background 150ms var(--ease-out);
+}
+
+.ai-hero-form:focus-within {
+  background: rgba(17, 24, 39, 0.92);
+  border-color: rgba(196, 181, 253, 0.65);
+  box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.25);
+}
+
+.ai-hero-search-icon {
+  color: #a78bfa;
+  flex-shrink: 0;
 }
 
 .ai-hero-input {
   flex: 1;
   min-width: 0;
+  height: 36px;
   background: transparent;
   border: none;
   outline: none;
   color: #ffffff;
+  font-family: inherit;
   font-size: 13.5px;
 }
 
