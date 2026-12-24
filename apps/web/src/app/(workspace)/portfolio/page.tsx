@@ -280,7 +280,7 @@ export default function PortfolioPage() {
         <section className="card stack" style={{ maxWidth: 540, padding: 24 }} aria-label="Create your first portfolio">
           <h2 style={{ fontSize: 18 }}>Create a portfolio to track manual fills</h2>
           <p className="small muted">
-            RupeeLens keeps your executed trades separate from AI research. Create a private portfolio first, then record buys, sells, or corrections.
+            Outvis keeps your executed trades separate from AI research. Create a private portfolio first, then record buys, sells, or corrections.
           </p>
           {error && (
             <div className="banner banner-negative" role="alert">

@@ -19,9 +19,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "RupeeLens · Indian Stock Market & AI Research",
+  title: "Outvis · See Beyond the Tape — Indian Stock Market & AI Research",
   description:
-    "Live Indian stock market explorer, TradingView-style OHLC charts, and AI-assisted investment research powered by Upstox and NVIDIA Nemotron.",
+    "Outvis: See Beyond the Tape. Live Indian stock market explorer, TradingView-style OHLC charts, and autonomous AI investment research powered by Upstox and NVIDIA Nemotron.",
 };
 
 export default function RootLayout({

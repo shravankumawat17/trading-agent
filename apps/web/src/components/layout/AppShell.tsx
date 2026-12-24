@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NotificationBell } from "@/components/layout/NotificationBell";
+import { OUTVIS_BRAND, OutvisIcon, OutvisWordmark } from "@/components/brand/OutvisLogo";
 import { Badge } from "@/components/ui/Badge";
 import {
   IconBell,
@@ -329,13 +330,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         onMouseLeave={!isHorizontal ? handleSidebarMouseLeave : undefined}
       >
         <div className="row-between" style={{ paddingRight: 2 }}>
-          <Link href="/workspace" onClick={closeNav} className="brand">
-            <div className="monogram-brand" style={{ width: 34, height: 34, fontSize: 13 }} aria-hidden="true">
-              ₹L
+          <Link href="/workspace" onClick={closeNav} className="brand" aria-label={`${OUTVIS_BRAND.name} — ${OUTVIS_BRAND.tagline}`}>
+            <div className="monogram-brand" style={{ width: 34, height: 34 }} aria-hidden="true">
+              <OutvisIcon size={20} />
             </div>
             <div>
-              <div className="brand-title">RupeeLens</div>
-              <div className="brand-sub">Indian Equity Research</div>
+              <div className="brand-title">
+                <OutvisWordmark height={18} />
+              </div>
+              <div className="brand-sub">{OUTVIS_BRAND.tagline}</div>
             </div>
           </Link>
           <button
@@ -703,11 +706,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <IconMenu size={16} />
               </button>
 
-              <Link href="/workspace" className="topnav-brand">
-                <div className="monogram-brand" style={{ width: 30, height: 30, fontSize: 12 }} aria-hidden="true">
-                  ₹L
+              <Link href="/workspace" className="topnav-brand" aria-label={`${OUTVIS_BRAND.name} — ${OUTVIS_BRAND.tagline}`}>
+                <div className="monogram-brand" style={{ width: 30, height: 30 }} aria-hidden="true">
+                  <OutvisIcon size={17} />
                 </div>
-                <span className="topnav-brand-name">RupeeLens</span>
+                <div className="topnav-brand-lockup">
+                  <OutvisWordmark height={18} className="topnav-brand-wordmark" />
+                  <span className="topnav-brand-tagline">{OUTVIS_BRAND.tagline}</span>
+                </div>
               </Link>
 
               <button

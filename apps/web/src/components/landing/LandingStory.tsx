@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { HeroRobot } from "@/components/hero/HeroRobot";
+import { OUTVIS_BRAND, OutvisIcon, OutvisWordmark } from "@/components/brand/OutvisLogo";
 import {
   AnimeSvgChartDraw,
   BlurTextReveal,
@@ -241,7 +242,7 @@ const WORKFLOW_STEPS: Array<{
     step: "04",
     title: "External Execution Boundary",
     summary:
-      "RupeeLens never places brokerage orders or moves funds. You decide here and execute through your own broker.",
+      "Outvis never places brokerage orders or moves funds. You decide here and execute through your own broker.",
     proofTitle: "Read-Only Decision Support",
     proofDetail:
       "Brokerage execution endpoints are omitted by design; manual fills are tracked separately in your private ledger.",
@@ -285,11 +286,10 @@ export function LandingStory() {
 
         <header className={`landing-nav ${scrolled ? "scrolled" : "over-hero"}`}>
           <div className="landing-nav-inner">
-            <Link href="/" className="landing-brand">
-              <span className="monogram-brand" aria-hidden="true">
-                ₹L
-              </span>
-              <span className="landing-brand-name">RupeeLens</span>
+            <Link href="/" className="landing-brand" aria-label={`${OUTVIS_BRAND.name} — ${OUTVIS_BRAND.tagline}`}>
+              <OutvisWordmark height={24} className="landing-brand-wordmark" />
+              <span className="landing-brand-divider" aria-hidden="true" />
+              <span className="landing-brand-tagline">{OUTVIS_BRAND.tagline}</span>
             </Link>
 
             <nav className="landing-nav-links" aria-label="Landing navigation">
@@ -326,7 +326,7 @@ export function LandingStory() {
           {/* 1. Hero — Full-Bleed Obsidian + Electric Violet Stage with Background 3D Robot */}
           <section
             className="hero-obsidian-stage"
-            aria-label="RupeeLens Hero"
+            aria-label="Outvis Hero"
             onPointerMove={handleHeroPointerMove}
           >
             <div className="hero-robot-backdrop" data-parallax="active">
@@ -336,10 +336,14 @@ export function LandingStory() {
 
             <div className="hero-stage-inner">
               <div className="hero-copy-col">
-                <span className="hero-obsidian-tag">
-                  <span className="hero-obsidian-tag-dot" aria-hidden="true" />
-                  Autonomous AI Research Agent · Indian Markets
-                </span>
+                <div className="hero-brand-callout">
+                  <span className="hero-brand-icon-pill" aria-hidden="true">
+                    <OutvisIcon size={16} />
+                  </span>
+                  <span className="hero-brand-callout-tagline">{OUTVIS_BRAND.tagline}</span>
+                  <span className="hero-brand-callout-sep" aria-hidden="true">·</span>
+                  <span className="hero-brand-callout-sub">Autonomous AI Research · Indian Markets</span>
+                </div>
 
                 <SplitTextReveal
                   as="h1"
@@ -557,7 +561,7 @@ export function LandingStory() {
                 <article className="principle-card">
                   <div className="principle-quote-mark" aria-hidden="true">&ldquo;</div>
                   <p className="principle-body">
-                    Your external broker remains the only place orders are executed. RupeeLens
+                    Your external broker remains the only place orders are executed. Outvis
                     tracks manual fills, cost basis, and dated marks in a private ledger.
                   </p>
                   <div className="principle-foot">Read-Only Execution Boundary</div>
@@ -580,7 +584,7 @@ export function LandingStory() {
                   <BlurTextReveal
                     as="p"
                     className="text-muted story-section-sub"
-                    text="Switch asset classes to preview how RupeeLens pairs tabular market screening with an inline instrument inspector—without brokerage clutter."
+                    text="Switch asset classes to preview how Outvis pairs tabular market screening with an inline instrument inspector—without brokerage clutter."
                     staggerMs={18}
                   />
                 </div>
@@ -914,12 +918,10 @@ export function LandingStory() {
         <footer className="landing-footer">
           <div className="landing-footer-grid">
             <div className="footer-brand-col">
-              <Link href="/" className="landing-brand">
-                <span className="monogram-brand" aria-hidden="true">
-                  ₹L
-                </span>
-                <span className="landing-brand-name">RupeeLens</span>
+              <Link href="/" className="landing-brand footer-brand-lockup" aria-label={`${OUTVIS_BRAND.name} — ${OUTVIS_BRAND.tagline}`}>
+                <OutvisWordmark height={26} className="landing-brand-wordmark" />
               </Link>
+              <span className="footer-tagline-badge">{OUTVIS_BRAND.tagline}</span>
               <p className="footer-brand-copy">
                 Private Indian investment research workspace for shares, ETFs, mutual funds, and
                 commodity vehicles. Built for clarity, deterministic INR math, and local custody.
@@ -979,7 +981,7 @@ export function LandingStory() {
 
           <div className="landing-footer-bottom">
             <span>
-              RupeeLens · Private Indian Investment Research · Informational decision support only,
+              {OUTVIS_BRAND.name} · {OUTVIS_BRAND.tagline} · Private Indian Investment Research — Informational decision support only,
               not investment advice or a brokerage service.
             </span>
             <a href="#top" className="landing-nav-link">

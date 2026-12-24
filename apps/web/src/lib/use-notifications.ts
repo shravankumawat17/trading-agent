@@ -49,7 +49,7 @@ function getDemoNotifications(): { items: NotificationItem[]; meta: Notification
         summary:
           "EQ-A gained +2.21% on steady volume while EQ-D held firm. AI & semiconductor momentum remains a key catalyst for Indian IT services. Connect the local backend for live NSE/BSE moves and RSS news.",
         symbol: "AI BRIEF",
-        source: "RupeeLens AI (demo)",
+        source: "Outvis AI (demo)",
         published_at: ago(2),
       },
       {
@@ -107,7 +107,7 @@ function getDemoNotifications(): { items: NotificationItem[]; meta: Notification
     ],
     meta: {
       generated_at: now.toISOString(),
-      sources: ["RupeeLens AI (demo)", "Synthetic Fixture", "Demo Feed"],
+      sources: ["Outvis AI (demo)", "Synthetic Fixture", "Demo Feed"],
       ai_provider: "demo",
       has_news_api: false,
       news_api_provider: null,
@@ -245,7 +245,7 @@ export function useNotifications() {
             summary:
               "Synthetic AI Brief: EQ-A (+2.21%) leads fixture movers. Connect the local backend with NVIDIA_API_KEY or Ollama for live NSE/BSE + RSS synthesis.",
             symbol: "AI BRIEF",
-            source: "RupeeLens AI (demo)",
+            source: "Outvis AI (demo)",
             published_at: nowIso,
           };
           setItems((prev) => [brief, ...prev]);

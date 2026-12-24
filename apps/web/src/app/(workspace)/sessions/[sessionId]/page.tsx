@@ -872,11 +872,11 @@ export default function SessionPage() {
               return (
                 <article key={m.id} className="chat-msg-assistant">
                   <div className="chat-avatar" aria-hidden="true">
-                    RL
+                    OV
                   </div>
                   <div className="chat-assistant-content">
                     <div className="row" style={{ gap: 8 }}>
-                      <strong style={{ fontSize: 13 }}>RupeeLens</strong>
+                      <strong style={{ fontSize: 13 }}>Outvis</strong>
                       {m.synthetic && <Badge label="Synthetic" tone="warning" />}
                       <span className="small muted" style={{ fontSize: 11.5 }}>
                         {formatTimestamp(m.createdAt)}
@@ -974,11 +974,11 @@ export default function SessionPage() {
           {isEngineBusy && (
             <article className="chat-msg-assistant" aria-live="polite">
               <div className="chat-avatar" aria-hidden="true">
-                RL
+                OV
               </div>
               <div className="chat-assistant-content">
                 <div className="row" style={{ gap: 8 }}>
-                  <strong style={{ fontSize: 13 }}>RupeeLens</strong>
+                  <strong style={{ fontSize: 13 }}>Outvis</strong>
                   <Badge
                     label={
                       chatPending
