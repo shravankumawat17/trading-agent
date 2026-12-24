@@ -59,13 +59,14 @@ def test_gate4_access_boundary_local_token_and_remote_fail_closed(monkeypatch):
     assert c_auth.get("/api/v1/sessions", headers={"Authorization": "Bearer owner-secret-token-123"}).status_code == 200
     # X-Owner-Token accepted
     assert c_auth.get("/api/v1/sessions", headers={"X-Owner-Token": "owner-secret-token-123"}).status_code == 200
-    # Cookie session flow
-    assert c_auth.post("/api/v1/auth/session", json={"token": "wrong"}).status_code == 401
-    login = c_auth.post("/api/v1/auth/session", json={"token": "owner-secret-token-123"})
+    # Cookie session flow (HTTPS for remote Secure cookie)
+    c_https = TestClient(create_app(database_url=""), base_url="https://testserver")
+    assert c_https.post("/api/v1/auth/session", json={"token": "wrong"}).status_code == 401
+    login = c_https.post("/api/v1/auth/session", json={"token": "owner-secret-token-123"})
     assert login.status_code == 200
-    assert c_auth.get("/api/v1/sessions").status_code == 200
-    c_auth.delete("/api/v1/auth/session")
-    assert c_auth.get("/api/v1/sessions").status_code == 401
+    assert c_https.get("/api/v1/sessions").status_code == 200
+    c_https.delete("/api/v1/auth/session")
+    assert c_https.get("/api/v1/sessions").status_code == 401
 
 
 def test_gate4_mutual_fund_live_disabled_and_failed_history_never_ranks_high():

@@ -20,11 +20,31 @@ from research_app.contracts import (
     RunStatus,
 )
 
-VERIFIER_VERSION = "1.1.0"
-_INR_AMOUNT_RE = re.compile(r"\bINR\s+([0-9]+(?:\.[0-9]+)?)\b", re.IGNORECASE)
+VERIFIER_VERSION = "1.2.0"
+_CURRENCY_RE = re.compile(
+    r"(?:(?P<sign1>-)\s*)?(?:INR|Rs\.?|₹)\s*(?P<sign2>-)?(?P<num>[0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]+)?|[0-9]+(?:\.[0-9]+)?)",
+    re.IGNORECASE,
+)
+_PERCENT_RE = re.compile(r"(?P<num>[+-]?[0-9]+(?:\.[0-9]+)?)\s*%")
+_FUNDAMENTAL_RE = re.compile(
+    r"\b(revenue|sales|ebitda|net\s+profit|eps|p/e|pe\s+ratio|p/b|pb\s+ratio|roe|dividend|market\s+cap|guidance)\b",
+    re.IGNORECASE,
+)
 _SCORE_RE = re.compile(r"\bscore=([+-]?[0-9]+(?:\.[0-9]+)?)\b")
 _RANK_RE = re.compile(r"\brank=([0-9]+)\b")
-_FOREIGN_UNIT_RE = re.compile(r"\b(USD|EUR|GBP|JPY)\b")
+_FOREIGN_UNIT_RE = re.compile(r"(\$|USD|EUR|GBP|JPY)", re.IGNORECASE)
+_CALCULATED_METRICS = {
+    "composite_score",
+    "momentum_return",
+    "trend_vs_sma",
+    "annualized_volatility",
+    "max_drawdown",
+    "rsi_14",
+    "fee_efficiency",
+    "allocation",
+    "factor_rank",
+}
+_FUNDAMENTAL_KINDS = {"fundamental", "revenue", "eps", "filing", "news", "dividend"}
 
 
 @dataclass(frozen=True)
@@ -57,14 +77,23 @@ def verify_report_draft(
     evidence_by_id = {obs.evidence.evidence_id: obs for obs in snapshot.observations}
     instrument_ids = {inst.instrument_id for inst in snapshot.instruments}
 
+    effective_cutoff = snapshot.as_of
+    if report.as_of != effective_cutoff:
+        findings.append(
+            VerificationFinding(
+                code="CUTOFF_MISMATCH",
+                message=f"Report as_of {report.as_of} does not match snapshot effective cutoff {effective_cutoff}",
+            )
+        )
+
     # 1. Check observations for post-cutoff leakage, issuer mismatch, units, and conflicts.
     seen_obs: dict[tuple[str, str, str], tuple[Decimal | None, str]] = {}
     for obs in snapshot.observations:
-        if obs.available_at is not None and obs.available_at > request.as_of:
+        if (obs.available_at is not None and obs.available_at > effective_cutoff) or obs.observed_at > effective_cutoff:
             findings.append(
                 VerificationFinding(
                     code="POST_CUTOFF_EVIDENCE",
-                    message=f"Evidence {obs.evidence.evidence_id} available_at {obs.available_at} exceeds cutoff {request.as_of}",
+                    message=f"Evidence {obs.evidence.evidence_id} exceeds effective cutoff {effective_cutoff}",
                 )
             )
         if obs.evidence.instrument_id is not None and obs.evidence.instrument_id != obs.instrument_id:
@@ -155,7 +184,9 @@ def verify_report_draft(
             else:
                 obs = evidence_by_id[eid]
                 cited_obs.append(obs)
-                if obs.available_at is not None and obs.available_at > request.as_of:
+                if (obs.available_at is not None and obs.available_at > effective_cutoff) or (
+                    obs.observed_at > effective_cutoff
+                ):
                     findings.append(
                         VerificationFinding(
                             code="POST_CUTOFF_CLAIM_EVIDENCE",
@@ -164,9 +195,16 @@ def verify_report_draft(
                     )
 
         if claim.kind in ("observed", "calculated") and cited_obs:
-            # Issuer check: if claim names an instrument from the snapshot, cited evidence must include it.
-            mentioned_insts = [iid for iid in instrument_ids if iid in claim.text or claim.claim_id.endswith(iid)]
+            # Issuer check: structured instrument_id or text mention must match cited observations.
             cited_insts = {o.instrument_id for o in cited_obs}
+            if claim.instrument_id is not None and claim.instrument_id not in cited_insts:
+                findings.append(
+                    VerificationFinding(
+                        code="CLAIM_WRONG_ISSUER",
+                        message=f"Claim {claim.claim_id} targets {claim.instrument_id} but cites evidence for {sorted(cited_insts)}",
+                    )
+                )
+            mentioned_insts = [iid for iid in instrument_ids if iid in claim.text or claim.claim_id.endswith(iid)]
             for iid in mentioned_insts:
                 if iid not in cited_insts:
                     findings.append(
@@ -176,7 +214,62 @@ def verify_report_draft(
                         )
                     )
 
-            # Unit check
+            # Structured metric / unit / value / timestamp checks
+            if claim.metric is not None:
+                if claim.kind == "observed":
+                    matching_metric_obs = [o for o in cited_obs if o.kind == claim.metric]
+                    if not matching_metric_obs:
+                        findings.append(
+                            VerificationFinding(
+                                code="UNSUPPORTED_METRIC",
+                                message=f"Claim {claim.claim_id} asserts metric '{claim.metric}' absent from cited evidence",
+                            )
+                        )
+                    elif claim.value is not None and not any(
+                        o.value is not None and abs(claim.value - o.value) <= Decimal("0.01")
+                        for o in matching_metric_obs
+                    ):
+                        findings.append(
+                            VerificationFinding(
+                                code="CLAIM_VALUE_MISMATCH",
+                                message=f"Claim {claim.claim_id} value {claim.value} does not match cited {claim.metric}",
+                            )
+                        )
+                elif claim.kind == "calculated" and claim.metric not in _CALCULATED_METRICS:
+                    findings.append(
+                        VerificationFinding(
+                            code="UNSUPPORTED_METRIC",
+                            message=f"Claim {claim.claim_id} asserts unknown calculated metric '{claim.metric}'",
+                        )
+                    )
+
+            if claim.unit is not None and claim.kind == "observed":
+                cited_units = {o.unit for o in cited_obs}
+                if claim.unit not in cited_units:
+                    findings.append(
+                        VerificationFinding(
+                            code="CLAIM_UNIT_MISMATCH",
+                            message=f"Claim {claim.claim_id} unit '{claim.unit}' not in cited units {sorted(cited_units)}",
+                        )
+                    )
+
+            if claim.observed_at is not None:
+                if claim.observed_at > effective_cutoff:
+                    findings.append(
+                        VerificationFinding(
+                            code="POST_CUTOFF_CLAIM_EVIDENCE",
+                            message=f"Claim {claim.claim_id} observed_at {claim.observed_at} exceeds cutoff {effective_cutoff}",
+                        )
+                    )
+                elif not any(o.observed_at == claim.observed_at for o in cited_obs):
+                    findings.append(
+                        VerificationFinding(
+                            code="CLAIM_TIMESTAMP_MISMATCH",
+                            message=f"Claim {claim.claim_id} observed_at {claim.observed_at} not in cited observations",
+                        )
+                    )
+
+            # Unit check in text
             if _FOREIGN_UNIT_RE.search(claim.text):
                 findings.append(
                     VerificationFinding(
@@ -185,11 +278,23 @@ def verify_report_draft(
                     )
                 )
 
-            # Numerical value check for INR amounts
+            # Fundamental / revenue claim check in text
+            if _FUNDAMENTAL_RE.search(claim.text) and not any(o.kind in _FUNDAMENTAL_KINDS for o in cited_obs):
+                findings.append(
+                    VerificationFinding(
+                        code="UNSUPPORTED_FUNDAMENTAL_CLAIM",
+                        message=f"Claim {claim.claim_id} asserts fundamental/revenue metric without fundamental evidence",
+                    )
+                )
+
+            # Numerical value check for INR / Rs / ₹ amounts (including commas & negatives)
             cited_values = {o.value for o in cited_obs if o.value is not None} | allowed_alloc_values
-            for m in _INR_AMOUNT_RE.finditer(claim.text):
+            for m in _CURRENCY_RE.finditer(claim.text):
+                raw_num = m.group("num").replace(",", "")
+                if m.group("sign1") or m.group("sign2"):
+                    raw_num = "-" + raw_num
                 try:
-                    claimed_val = Decimal(m.group(1))
+                    claimed_val = Decimal(raw_num)
                 except InvalidOperation:
                     continue
                 if not any(abs(claimed_val - v) <= Decimal("0.01") for v in cited_values):
@@ -197,6 +302,21 @@ def verify_report_draft(
                         VerificationFinding(
                             code="CLAIM_VALUE_MISMATCH",
                             message=f"Claim {claim.claim_id} states INR {claimed_val} not supported by cited evidence",
+                        )
+                    )
+
+            # Percentage check in text
+            for pm in _PERCENT_RE.finditer(claim.text):
+                try:
+                    pct_fraction = Decimal(pm.group("num")) / Decimal(100)
+                except InvalidOperation:
+                    continue
+                cand_scores = {c.score for c in report.candidates if c.score is not None}
+                if not any(abs(pct_fraction - v) <= Decimal("0.005") for v in cited_values | cand_scores):
+                    findings.append(
+                        VerificationFinding(
+                            code="UNSUPPORTED_PERCENTAGE",
+                            message=f"Claim {claim.claim_id} states {pm.group(0)} not supported by cited evidence",
                         )
                     )
 
@@ -221,6 +341,19 @@ def verify_report_draft(
                                 message=f"Claim {claim.claim_id} score={sm.group(1)} != {cand.score}",
                             )
                         )
+        elif (
+            claim.kind == "interpretation"
+            and _FUNDAMENTAL_RE.search(claim.text)
+            and not any(o.kind in _FUNDAMENTAL_KINDS for o in snapshot.observations)
+        ):
+            # Keep model interpretation distinct; flag unverified embedded factual assertions non-blockingly.
+            findings.append(
+                VerificationFinding(
+                    code="UNVERIFIED_INTERPRETATION_ASSERTION",
+                    message=f"Interpretation {claim.claim_id} mentions fundamental metric without fundamental evidence",
+                    blocking=False,
+                )
+            )
 
     # 4. Verify allocation capital balance and eligibility.
     if report.allocation is not None:
@@ -264,6 +397,8 @@ def sanitize_report_claims(
     initial = verify_report_draft(request=request, snapshot=snapshot, report=report)
     bad_claim_ids: set[str] = set()
     gap_notes: list[str] = []
+    rejected_records: list[dict[str, str]] = list(report.rejected_claims)
+    claim_lookup = {c.claim_id: c for c in report.claims}
     for f in initial.findings:
         if f.code in {
             "UNATTRIBUTED_CLAIM",
@@ -272,11 +407,24 @@ def sanitize_report_claims(
             "CLAIM_WRONG_ISSUER",
             "CLAIM_UNIT_MISMATCH",
             "CLAIM_VALUE_MISMATCH",
+            "CLAIM_TIMESTAMP_MISMATCH",
+            "UNSUPPORTED_METRIC",
+            "UNSUPPORTED_FUNDAMENTAL_CLAIM",
+            "UNSUPPORTED_PERCENTAGE",
         }:
-            # Message format: "Claim <claim_id> ..."
             parts = f.message.split()
             if len(parts) >= 2 and parts[0] == "Claim":
-                bad_claim_ids.add(parts[1])
+                cid = parts[1]
+                bad_claim_ids.add(cid)
+                c_obj = claim_lookup.get(cid)
+                rejected_records.append(
+                    {
+                        "claim_id": cid,
+                        "reason_code": f.code,
+                        "message": f.message,
+                        "text": c_obj.text if c_obj else "",
+                    }
+                )
             gap_notes.append(f"Removed unsupported claim ({f.code}): {f.message}")
 
     if not bad_claim_ids:
@@ -287,6 +435,7 @@ def sanitize_report_claims(
         update={
             "claims": kept_claims,
             "limitations": [*report.limitations, *gap_notes],
+            "rejected_claims": rejected_records,
         }
     )
     reverified = verify_report_draft(request=request, snapshot=snapshot, report=cleaned)

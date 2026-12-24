@@ -272,6 +272,6 @@ def test_gate3_worker_persisted_investigate_task_and_model_unavailable_fallback(
 
         rep = client.get(f"/api/v1/runs/{rid}/reports/1").json()
         assert any("Model unavailable" in lim for lim in rep["limitations"])
-        assert any("Persisted independent investigation task ran" in lim for lim in rep["limitations"])
+        assert any("Persisted coverage-audit investigation task ran" in lim for lim in rep["limitations"])
     finally:
         svc.close()

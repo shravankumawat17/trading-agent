@@ -179,7 +179,7 @@ def create_app(
         return await call_next(request)
 
     @app.post("/api/v1/auth/session")
-    def open_auth_session(payload: dict[str, Any]):
+    def open_auth_session(request: Request, payload: dict[str, Any]):
         configured_token = (os.getenv("APP_ACCESS_TOKEN") or "").strip()
         if _is_remote_deployment() and not configured_token:
             raise HTTPException(503, "Remote private deployment requires APP_ACCESS_TOKEN")
@@ -188,20 +188,31 @@ def create_app(
         token = str(payload.get("token") or "").strip()
         if token != configured_token:
             raise HTTPException(401, "Invalid owner access token")
+        is_secure = (
+            _is_remote_deployment()
+            or request.url.scheme == "https"
+            or request.headers.get("x-forwarded-proto", "").lower() == "https"
+        )
         response = JSONResponse({"authenticated": True, "auth_mode": "token-required"})
         response.set_cookie(
             key="rl_access_token",
             value=configured_token,
             httponly=True,
             samesite="lax",
+            secure=is_secure,
             path="/",
         )
         return response
 
     @app.delete("/api/v1/auth/session")
-    def close_auth_session():
+    def close_auth_session(request: Request):
+        is_secure = (
+            _is_remote_deployment()
+            or request.url.scheme == "https"
+            or request.headers.get("x-forwarded-proto", "").lower() == "https"
+        )
         response = JSONResponse({"authenticated": False})
-        response.delete_cookie(key="rl_access_token", path="/")
+        response.delete_cookie(key="rl_access_token", path="/", secure=is_secure, samesite="lax")
         return response
 
     @app.get("/health")
@@ -269,6 +280,11 @@ def create_app(
     def create_run(
         session_id: str, request: ResearchRequest, idempotency_key: str = Header(alias="Idempotency-Key", min_length=1)
     ):
+        from datetime import UTC, datetime
+
+        now_utc = datetime.now(UTC)
+        if request.as_of.astimezone(UTC) > now_utc + timedelta(minutes=2):
+            raise HTTPException(422, "Requested as_of timestamp cannot be in the future")
         if pg_service:
             try:
                 return pg_service.enqueue_run(session_id, request, idempotency_key)

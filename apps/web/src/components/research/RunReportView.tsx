@@ -289,8 +289,11 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
           </div>
           <p className="small muted">
             {formatInr(run.request.capital_inr)} · {run.request.horizon.value} {run.request.horizon.unit} ·{" "}
-            {run.request.asset_types.map((t) => ASSET_TYPE_LABELS[t]).join(", ")} · As of{" "}
+            {run.request.asset_types.map((t) => ASSET_TYPE_LABELS[t]).join(", ")} · Effective cutoff{" "}
             {formatTimestamp(report?.as_of ?? run.request.as_of)}
+            {report?.requested_as_of && report.requested_as_of !== report.as_of
+              ? ` (requested ${formatTimestamp(report.requested_as_of)})`
+              : ""}
           </p>
         </div>
         <div className="page-actions">

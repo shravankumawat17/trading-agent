@@ -632,13 +632,27 @@ export interface components {
             claim_id: string;
             /** Evidence Ids */
             evidence_ids: string[];
+            /** Instrument Id */
+            instrument_id?: string | null;
             /**
              * Kind
              * @enum {string}
              */
             kind: "observed" | "calculated" | "interpretation" | "scenario" | "forecast";
+            /** Method */
+            method?: string | null;
+            /** Metric */
+            metric?: string | null;
+            /** Observed At */
+            observed_at?: string | null;
+            /** Period */
+            period?: string | null;
             /** Text */
             text: string;
+            /** Unit */
+            unit?: string | null;
+            /** Value */
+            value?: string | null;
         };
         /** EntryResult */
         EntryResult: {
@@ -840,6 +854,10 @@ export interface components {
             candidates: components["schemas"]["CandidateDecision"][];
             /** Claims */
             claims?: components["schemas"]["Claim"][];
+            /** Coverage */
+            coverage?: {
+                [key: string]: unknown;
+            } | null;
             /** Limitations */
             limitations?: string[];
             /**
@@ -847,6 +865,12 @@ export interface components {
              * @enum {string}
              */
             outcome: "RANKED" | "NO_ELIGIBLE" | "NO_EDGE" | "FIXTURE";
+            /** Rejected Claims */
+            rejected_claims?: {
+                [key: string]: unknown;
+            }[];
+            /** Requested As Of */
+            requested_as_of?: string | null;
             /** Run Id */
             run_id: string;
             /** Synthetic */

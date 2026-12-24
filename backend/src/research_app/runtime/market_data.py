@@ -10,6 +10,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from research_app.contracts import AssetSeries, AssetType, Candle, DatasetSnapshot, DataStatus, ResearchRequest
 from research_app.ingestion.artifacts import LocalArtifactStore
@@ -63,8 +64,26 @@ def auth_manager() -> UpstoxAuthManager:
     return UpstoxAuthManager(token_store_path=token_path)
 
 
-async def upstox_snapshot(request: ResearchRequest, adapter: UpstoxAdapter) -> DatasetSnapshot:
-    """Acquire named instruments. Unsupported universes fail explicitly."""
+def resolve_effective_cutoff(requested_as_of: datetime, *, now: datetime | None = None) -> datetime:
+    """Resolve one durable UTC research cutoff for live vs historical requests.
+
+    - Future timestamps (> now + 2m) are rejected.
+    - Recent live requests (within 5m of now) advance the effective cutoff to `max(requested_as_of, now)`.
+    - Historical requests preserve `requested_as_of` exactly.
+    """
+    now_utc = (now or datetime.now(UTC)).astimezone(UTC)
+    req_utc = requested_as_of.astimezone(UTC)
+    if req_utc > now_utc + timedelta(minutes=2):
+        raise ValueError("Requested as_of timestamp cannot be in the future")
+    if req_utc >= now_utc - timedelta(minutes=5):
+        return max(req_utc, now_utc)
+    return req_utc
+
+
+async def upstox_snapshot_with_meta(
+    request: ResearchRequest, adapter: UpstoxAdapter
+) -> tuple[DatasetSnapshot, dict[str, Any]]:
+    """Acquire named instruments and return `(DatasetSnapshot, acquisition_meta)`."""
     supported = {AssetType.EQUITY, AssetType.ETF, AssetType.COMMODITY_ETF}
     if not set(request.asset_types).issubset(supported):
         raise ValueError("Upstox snapshot does not support fund NAV; select a configured fund provider")
@@ -114,45 +133,107 @@ async def upstox_snapshot(request: ResearchRequest, adapter: UpstoxAdapter) -> D
             i.instrument_id,
         ),
     )[:20]
+    effective_cutoff = resolve_effective_cutoff(request.as_of)
+    hist_start = effective_cutoff - timedelta(days=365)
+    window_label = f"{hist_start.date().isoformat()}..{effective_cutoff.date().isoformat()}"
     observations = []
+    history_failures: list[dict[str, str]] = []
     for instrument in shortlisted:
-        history = await adapter.history(instrument, request.as_of - timedelta(days=365), request.as_of, "days/1")
+        history = await adapter.history(instrument, hist_start, effective_cutoff, "days/1")
         if history.status in {DataStatus.OK, DataStatus.PARTIAL}:
             observations.extend(history.observations)
+        if history.status != DataStatus.OK:
+            history_failures.append(
+                {
+                    "instrument_id": instrument.instrument_id,
+                    "window": window_label,
+                    "outcome": history.status.value,
+                    "error_category": "HISTORY_PARTIAL"
+                    if history.status == DataStatus.PARTIAL
+                    else "HISTORY_UNAVAILABLE",
+                    "disposition": "reduced_coverage_quote_fee_only" if history.status != DataStatus.OK else "full",
+                }
+            )
     observations.extend(quotes.observations)
-    # Never allow facts observed or published after the requested cutoff into research.
-    # For live submissions (as_of within the last 5 minutes), allow the worker's retrieval clock skew.
-    now_utc = datetime.now(UTC)
-    cutoff = max(request.as_of, now_utc) if request.as_of >= now_utc - timedelta(minutes=5) else request.as_of
+    # Never allow facts observed or published after the effective cutoff into research.
     observations = [
-        o for o in observations if o.available_at is not None and o.available_at <= cutoff and o.observed_at <= cutoff
+        o
+        for o in observations
+        if o.available_at is not None and o.available_at <= effective_cutoff and o.observed_at <= effective_cutoff
     ]
     if not observations:
         raise ValueError("No Upstox observations available at the requested cutoff")
     digest = hashlib.sha256("".join(sorted(o.evidence.digest for o in observations)).encode()).hexdigest()
-    return DatasetSnapshot(
+    snapshot = DatasetSnapshot(
         snapshot_id=f"upstox:{digest[:16]}",
-        as_of=request.as_of,
+        as_of=effective_cutoff,
+        requested_as_of=request.as_of,
         digest=digest,
         instruments=instruments,
         observations=observations,
         synthetic=False,
     )
+    client = getattr(adapter, "client", None)
+    usage = (
+        client.usage_summary()
+        if client is not None and hasattr(client, "usage_summary")
+        else {
+            "attempts": 2 + len(shortlisted),
+            "succeeded": 2 + len(shortlisted) - len(history_failures),
+            "throttled": 0,
+            "timed_out": 0,
+            "failed": len(history_failures),
+            "retries": 0,
+        }
+    )
+    meta = {
+        "provider": "upstox",
+        "history_window": window_label,
+        "shortlisted_count": len(shortlisted),
+        "provider_usage": usage,
+        "history_failures": history_failures,
+    }
+    return snapshot, meta
 
 
-def worker_snapshot(request: ResearchRequest, fixture_data) -> DatasetSnapshot:
+async def upstox_snapshot(request: ResearchRequest, adapter: UpstoxAdapter) -> DatasetSnapshot:
+    """Acquire named instruments. Unsupported universes fail explicitly."""
+    snap, _ = await upstox_snapshot_with_meta(request, adapter)
+    return snap
+
+
+def worker_snapshot_with_meta(request: ResearchRequest, fixture_data) -> tuple[DatasetSnapshot, dict[str, Any]]:
     load_ignored_env_file()
     provider = os.getenv("DATA_PROVIDER", "synthetic")
     if provider == "synthetic":
-        return fixture_data.snapshot(request)
+        snap = fixture_data.snapshot(request)
+        return snap, {
+            "provider": "synthetic",
+            "history_window": "fixture_only",
+            "shortlisted_count": 0,
+            "provider_usage": {
+                "attempts": 0,
+                "succeeded": 0,
+                "throttled": 0,
+                "timed_out": 0,
+                "failed": 0,
+                "retries": 0,
+            },
+            "history_failures": [],
+        }
     if provider != "upstox":
         raise ValueError("Unsupported DATA_PROVIDER")
 
     async def acquire():
         async with market_adapter() as adapter:
-            return await upstox_snapshot(request, adapter)
+            return await upstox_snapshot_with_meta(request, adapter)
 
     return asyncio.run(acquire())
+
+
+def worker_snapshot(request: ResearchRequest, fixture_data) -> DatasetSnapshot:
+    snap, _ = worker_snapshot_with_meta(request, fixture_data)
+    return snap
 
 
 @asynccontextmanager

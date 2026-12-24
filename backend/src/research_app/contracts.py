@@ -211,6 +211,7 @@ class ProviderResult(StrictModel):
 class DatasetSnapshot(StrictModel):
     snapshot_id: str
     as_of: AwareDatetime
+    requested_as_of: AwareDatetime | None = None
     digest: str
     instruments: list[InstrumentIdentity]
     observations: list[SourceObservation]
@@ -296,6 +297,13 @@ class Claim(StrictModel):
     kind: Literal["observed", "calculated", "interpretation", "scenario", "forecast"]
     evidence_ids: list[str]
     calculation_ids: list[str] = Field(default_factory=list)
+    instrument_id: str | None = None
+    metric: str | None = None
+    value: Decimal | None = None
+    unit: str | None = None
+    observed_at: AwareDatetime | None = None
+    period: str | None = None
+    method: str | None = None
 
 
 class ToolRequest(StrictModel):
@@ -347,11 +355,14 @@ class ResearchReport(StrictModel):
     run_id: str
     version: int
     as_of: AwareDatetime
+    requested_as_of: AwareDatetime | None = None
     outcome: Literal["RANKED", "NO_ELIGIBLE", "NO_EDGE", "FIXTURE"]
     candidates: list[CandidateDecision]
     allocation: AllocationResult | None = None
     claims: list[Claim] = Field(default_factory=list)
     limitations: list[str] = Field(default_factory=list)
+    coverage: dict[str, Any] | None = None
+    rejected_claims: list[dict[str, Any]] = Field(default_factory=list)
     synthetic: bool
 
 

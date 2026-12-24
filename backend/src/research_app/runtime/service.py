@@ -318,6 +318,94 @@ class IntegratedService:
         with self.engine.begin() as tx_conn:
             _write(tx_conn)
 
+    def commit_screen_with_barrier(
+        self,
+        lease: Any,
+        *,
+        now: datetime,
+        artifact_payload: dict[str, Any],
+        result_artifact_id: str,
+        investigate_candidate_ids: list[str],
+    ) -> list[str]:
+        """Atomically persist screen output, enqueue bounded investigate task(s) BEFORE allocate, and complete screen."""
+        from research_app.db.schema import task_dependencies
+
+        inv_task_ids: list[str] = []
+        with self.engine.begin() as conn:
+            run_row = (
+                conn.execute(select(research_runs).where(research_runs.c.id == lease.run_id).with_for_update())
+                .mappings()
+                .one_or_none()
+            )
+            if run_row is None:
+                raise KeyError("Run not found")
+
+            alloc_id = conn.execute(
+                select(run_tasks.c.id).where(
+                    run_tasks.c.run_id == lease.run_id,
+                    run_tasks.c.task_type == "allocate",
+                )
+            ).scalar_one_or_none()
+
+            for cand_id in investigate_candidate_ids:
+                idem = f"stage:investigate:{cand_id}"
+                existing = conn.execute(
+                    select(run_tasks.c.id).where(
+                        run_tasks.c.run_id == lease.run_id,
+                        run_tasks.c.idempotency_key == idem,
+                    )
+                ).scalar_one_or_none()
+                if existing is not None:
+                    tid = str(existing)
+                else:
+                    tid = str(uuid4())
+                    digest = _hash_payload(f"{lease.run_id}:{idem}:investigate")
+                    conn.execute(
+                        insert(run_tasks).values(
+                            id=tid,
+                            owner_id=lease.owner_id,
+                            run_id=lease.run_id,
+                            task_type="investigate",
+                            candidate_id=cand_id,
+                            input_sha256=digest,
+                            idempotency_key=idem,
+                            status="PENDING",
+                            priority=10,
+                            attempt_count=0,
+                            attempt_limit=3,
+                            available_at=now,
+                        )
+                    )
+                    conn.execute(
+                        insert(task_dependencies).values(
+                            run_id=lease.run_id,
+                            task_id=tid,
+                            predecessor_id=lease.task_id,
+                            condition="succeeded",
+                        )
+                    )
+                    if alloc_id is not None:
+                        conn.execute(
+                            pg_insert(task_dependencies)
+                            .values(
+                                run_id=lease.run_id,
+                                task_id=str(alloc_id),
+                                predecessor_id=tid,
+                                condition="succeeded",
+                            )
+                            .on_conflict_do_nothing()
+                        )
+                inv_task_ids.append(tid)
+
+            self.queue.complete_task_in_tx(
+                conn,
+                lease,
+                now=now,
+                result_artifact_id=result_artifact_id,
+            )
+            self.put_stage_artifact(lease.run_id, "candidates", artifact_payload, now, conn=conn)
+        return inv_task_ids
+
     def commit_stage_result(
         self,
         lease: Any,
@@ -328,8 +416,11 @@ class IntegratedService:
         result_artifact_id: str,
         observations: list[Any] | None = None,
         actual_usage: Any = None,
+        snapshot_cutoff: datetime | None = None,
     ) -> None:
         """Atomically enforce lease fence, complete task, and persist evidence/stage artifacts."""
+        from sqlalchemy import update
+
         with self.engine.begin() as conn:
             self.queue.complete_task_in_tx(
                 conn,
@@ -338,6 +429,12 @@ class IntegratedService:
                 result_artifact_id=result_artifact_id,
                 actual_usage=actual_usage,
             )
+            if snapshot_cutoff is not None:
+                conn.execute(
+                    update(research_runs)
+                    .where(research_runs.c.id == lease.run_id)
+                    .values(cutoff_ts=snapshot_cutoff, updated_at=now)
+                )
             if observations:
                 self.save_evidence_for_snapshot(lease.run_id, observations, conn=conn)
             self.put_stage_artifact(lease.run_id, artifact_key, artifact_payload, now, conn=conn)

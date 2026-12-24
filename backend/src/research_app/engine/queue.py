@@ -605,7 +605,49 @@ class DurableQueue:
                 {"task_id": lease.task_id, "error_code": error_code, "status": new_status.value},
                 now,
             )
+            if new_status == TaskStatus.FAILED and task_row["task_type"] == "investigate":
+                self._promote_dependents_allow_failed_investigate(conn, lease.run_id, lease.task_id)
             return new_status
+
+    def _promote_dependents_allow_failed_investigate(self, conn: Connection, run_id: str, failed_task_id: str) -> None:
+        """Promote `allocate` to READY when an `investigate` predecessor permanently FAILED so a PARTIAL report can publish."""
+        dependent_ids = [
+            r[0]
+            for r in conn.execute(
+                select(task_dependencies.c.task_id).where(
+                    task_dependencies.c.run_id == run_id,
+                    task_dependencies.c.predecessor_id == failed_task_id,
+                )
+            ).all()
+        ]
+        for dep_id in dependent_ids:
+            pred_rows = conn.execute(
+                select(run_tasks.c.task_type, run_tasks.c.status)
+                .select_from(task_dependencies)
+                .join(
+                    run_tasks,
+                    and_(
+                        task_dependencies.c.run_id == run_tasks.c.run_id,
+                        task_dependencies.c.predecessor_id == run_tasks.c.id,
+                    ),
+                )
+                .where(
+                    task_dependencies.c.run_id == run_id,
+                    task_dependencies.c.task_id == dep_id,
+                )
+            ).all()
+            if all(
+                st == TaskStatus.SUCCEEDED.value or (tt == "investigate" and st == TaskStatus.FAILED.value)
+                for tt, st in pred_rows
+            ):
+                conn.execute(
+                    update(run_tasks)
+                    .where(
+                        run_tasks.c.id == dep_id,
+                        run_tasks.c.status == TaskStatus.PENDING.value,
+                    )
+                    .values(status=TaskStatus.READY.value)
+                )
 
     def reclaim_expired_leases(self, run_id: str, now: datetime) -> list[str]:
         """Reclaim expired RUNNING tasks strictly under run-then-task lock order."""
@@ -665,6 +707,8 @@ class DurableQueue:
                     {"task_id": row["id"], "status": new_status.value},
                     now,
                 )
+                if new_status == TaskStatus.FAILED and row["task_type"] == "investigate":
+                    self._promote_dependents_allow_failed_investigate(conn, run_id, row["id"])
                 reclaimed.append(row["id"])
         return reclaimed
 

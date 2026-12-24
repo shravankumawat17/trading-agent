@@ -174,7 +174,7 @@ def run_worker_tick(
         try:
             if lease.task_type == "snapshot":
                 service.queue.advance_stage(run_id=run_id, stage=Stage.SNAPSHOT, now=utc_now())
-                from research_app.runtime.market_data import worker_snapshot
+                from research_app.runtime.market_data import worker_snapshot_with_meta
 
                 heartbeat_stop = threading.Event()
 
@@ -186,10 +186,16 @@ def run_worker_tick(
                 heartbeat_thread = threading.Thread(target=maintain_snapshot_lease, daemon=True)
                 heartbeat_thread.start()
                 try:
-                    snapshot = worker_snapshot(request, service.fixture_data)
+                    snapshot, snap_meta = worker_snapshot_with_meta(request, service.fixture_data)
                 finally:
                     heartbeat_stop.set()
                     heartbeat_thread.join()
+                actual_provider_calls = int((snap_meta.get("provider_usage") or {}).get("attempts", 0))
+                if actual_provider_calls > request.budget.max_provider_calls:
+                    raise ValueError(
+                        f"Provider budget exceeded: attempted {actual_provider_calls} > limit {request.budget.max_provider_calls}"
+                    )
+                service.put_stage_artifact(run_id, "snapshot_meta", snap_meta, utc_now())
                 service.commit_stage_result(
                     lease,
                     now=utc_now(),
@@ -197,7 +203,8 @@ def run_worker_tick(
                     artifact_payload=snapshot.model_dump(mode="json"),
                     result_artifact_id=snapshot.snapshot_id,
                     observations=snapshot.observations,
-                    actual_usage=BudgetDelta(provider_calls=1),
+                    actual_usage=BudgetDelta(provider_calls=actual_provider_calls),
+                    snapshot_cutoff=snapshot.as_of,
                 )
                 processed += 1
 
@@ -211,29 +218,18 @@ def run_worker_tick(
                 scores, features, screen_meta = compute_factor_scores(snapshot, filtered, request)
                 decisions = rank_candidates(filtered, scores, features=features)
                 eligible_ranked = [d for d in decisions if d.eligible]
-                if eligible_ranked:
-                    top_cand = eligible_ranked[0]
-                    service.queue.enqueue_task(
-                        owner_id=lease.owner_id,
-                        run_id=run_id,
-                        task_type="investigate",
-                        candidate_id=top_cand.instrument_id,
-                        idempotency_key=f"stage:investigate:{top_cand.instrument_id}",
-                        predecessor_ids=[lease.task_id],
-                        priority=10,
-                        now=utc_now(),
-                    )
+                investigate_ids = [eligible_ranked[0].instrument_id] if eligible_ranked else []
                 service.queue.advance_stage(run_id=run_id, stage=Stage.FEATURE_SCREEN, now=utc_now())
-                service.commit_stage_result(
+                service.commit_screen_with_barrier(
                     lease,
                     now=utc_now(),
-                    artifact_key="candidates",
                     artifact_payload={
                         "items": [d.model_dump(mode="json") for d in decisions],
                         "features": {k: v.model_dump(mode="json") for k, v in features.items()},
                         "meta": screen_meta,
                     },
                     result_artifact_id=f"{run_id}:candidates",
+                    investigate_candidate_ids=investigate_ids,
                 )
                 processed += 1
 
@@ -281,6 +277,11 @@ def run_worker_tick(
                             ),
                             kind="observed",
                             evidence_ids=[quote_obs.evidence.evidence_id],
+                            instrument_id=target_id,
+                            metric=quote_obs.kind,
+                            value=quote_obs.value,
+                            unit=quote_obs.unit,
+                            observed_at=quote_obs.observed_at,
                         )
                     )
                 missing_fields = list(feat.get("missing_fields") or [])
@@ -353,6 +354,23 @@ def run_worker_tick(
                     model_stop.set()
                     model_heartbeat.join()
                 allowed_evidence = {obs.evidence.evidence_id for obs in snapshot.observations}
+                tasks_for_run = service.list_tasks(run_id)
+                inv_tasks = [t for t in tasks_for_run if t["task_type"] == "investigate"]
+                failed_inv_tasks = [t for t in inv_tasks if t["status"] == TaskStatus.FAILED.value]
+                pending_inv_tasks = [
+                    t
+                    for t in inv_tasks
+                    if t["status"]
+                    in {
+                        TaskStatus.PENDING.value,
+                        TaskStatus.READY.value,
+                        TaskStatus.RUNNING.value,
+                        TaskStatus.RETRY_WAIT.value,
+                    }
+                ]
+                if pending_inv_tasks:
+                    raise RuntimeError("Investigate barrier not satisfied; refusing early allocation")
+
                 worker_results: list[WorkerResult] = []
                 investigated_ids: list[str] = []
                 for c in candidates:
@@ -369,7 +387,10 @@ def run_worker_tick(
                 has_eligible = any(c.eligible for c in candidates)
                 outcome = ("FIXTURE" if snapshot.synthetic else "RANKED") if has_eligible else "NO_ELIGIBLE"
                 screen_meta = cand_raw.get("meta") or {}
+                snap_meta = service.get_stage_artifact(run_id, "snapshot_meta") or {}
                 counts = screen_meta.get("counts") or {}
+                history_failures = snap_meta.get("history_failures") or []
+                provider_usage = snap_meta.get("provider_usage") or {}
                 features_raw = cand_raw.get("features") or {}
                 factor_claims: list[Claim] = []
                 for c in candidates:
@@ -389,33 +410,76 @@ def run_worker_tick(
                                 kind="calculated",
                                 evidence_ids=c.evidence_ids,
                                 calculation_ids=[f"{feat.get('method_version')}:{c.instrument_id}"],
+                                instrument_id=c.instrument_id,
+                                metric="composite_score",
+                                value=c.score,
+                                unit="score",
+                                method=str(feat.get("method_version") or ""),
                             )
                         )
                 scope_note = (
                     f"Scope: searched={counts.get('searched', len(snapshot.instruments))}, "
                     f"quoted={counts.get('quoted', 0)}, eligible={counts.get('eligible', 0)}, "
-                    f"investigated={counts.get('investigated', 0)}, ranked={counts.get('ranked', 0)}. "
-                    f"Weights={screen_meta.get('weights_version', 'n/a')} "
-                    f"({screen_meta.get('weights', {})}); tie_break={screen_meta.get('tie_break', 'instrument_id')}."
+                    f"sufficient_history={counts.get('sufficient_history', 0)}, "
+                    f"investigated={counts.get('investigated', 0)}, ranked={counts.get('ranked', 0)}, "
+                    f"data_limited={counts.get('data_limited', 0)}, excluded={counts.get('excluded', 0)}. "
+                    f"Method={screen_meta.get('weights_version', 'n/a')} "
+                    f"(min_bars={screen_meta.get('min_history_bars', 'n/a')}, coverage={screen_meta.get('coverage_status', 'n/a')}); "
+                    f"tie_break={screen_meta.get('tie_break', 'instrument_id')}."
                 )
                 subagent_note = (
-                    f"Persisted independent investigation task ran for {', '.join(investigated_ids)}; remaining candidates were evaluated by deterministic hard-filter and factor screening only."
+                    f"Persisted coverage-audit investigation task ran for {', '.join(investigated_ids)}; remaining candidates were evaluated by deterministic hard-filter and factor screening only."
                     if investigated_ids
-                    else "No persisted subagent investigation task ran (no eligible candidates)."
+                    else (
+                        f"Required investigation task failed ({failed_inv_tasks[0].get('last_error')}); published partial report."
+                        if failed_inv_tasks
+                        else "No persisted investigation task ran (no eligible candidates)."
+                    )
                 )
                 unavailable_note = (
-                    "Unavailable inputs unless explicitly sourced: corporate fundamentals (P/E, P/B, ROE), "
-                    "sector classification, news/catalysts, and validated return forecasts."
+                    "Data coverage inventory: price quotes and daily OHLCV history (up to 365d for max 20 stage-1 candidates) are active. "
+                    "Unavailable unless explicitly sourced: 5-10y corporate fundamentals (P/E, P/B, ROE), peer/sector classification, and news/catalysts. "
+                    "Deterministic factor scores describe historical inputs and do not predict future returns."
+                )
+                history_failure_notes = (
+                    [
+                        f"History acquisition incomplete for {len(history_failures)} instrument(s): "
+                        + ", ".join(f"{hf['instrument_id']}({hf['error_category']})" for hf in history_failures[:6])
+                    ]
+                    if history_failures
+                    else []
+                )
+                insufficient_note = (
+                    [
+                        f"No eligible candidate met the minimum {screen_meta.get('min_history_bars', 10)}-bar history requirement; ranking used reduced-coverage quote/fee ordering only."
+                    ]
+                    if screen_meta.get("all_insufficient_history")
+                    else []
                 )
                 narrative_note = (
                     model_unavailable_note
                     if model_unavailable_note
                     else f"Research narrative generated by {usage.provider}/{usage.model}; interpretive text is not independently fact-checked."
                 )
+                coverage_payload = {
+                    "counts": counts,
+                    "method": screen_meta.get("weights_version"),
+                    "min_history_bars": screen_meta.get("min_history_bars"),
+                    "coverage_status": screen_meta.get("coverage_status"),
+                    "tie_break": screen_meta.get("tie_break"),
+                    "weights": screen_meta.get("weights"),
+                    "history_window": snap_meta.get("history_window", "fixture_only"),
+                    "provider_usage": provider_usage,
+                    "history_failures": history_failures,
+                    "fundamental_coverage": "unavailable",
+                    "peer_coverage": "unavailable",
+                    "news_catalyst_coverage": "unavailable",
+                }
                 report = ResearchReport(
                     run_id=run_id,
                     version=1,
-                    as_of=request.as_of,
+                    as_of=snapshot.as_of,
+                    requested_as_of=snapshot.requested_as_of or request.as_of,
                     outcome=outcome,
                     candidates=candidates,
                     allocation=allocation,
@@ -425,17 +489,21 @@ def run_worker_tick(
                         scope_note,
                         subagent_note,
                         unavailable_note,
+                        *history_failure_notes,
+                        *insufficient_note,
                     ]
                     + (
                         []
                         if snapshot.synthetic
                         else [
-                            "Broad discovery uses batched cash-market quotes. Daily history is acquired for at most 20 stage-1 shortlisted instruments. Ranking uses deterministic historical/fee factors, not validated return forecasts. Fund NAV and sector classification require additional sources."
+                            "Broad discovery uses batched cash-market quotes. Daily history is acquired for at most 20 stage-1 shortlisted instruments. Fund NAV and sector classification require additional sources."
                         ]
                     ),
+                    coverage=coverage_payload,
                     synthetic=snapshot.synthetic or model_res.synthetic,
                 )
                 report, verification = sanitize_report_claims(request=request, snapshot=snapshot, report=report)
+                force_partial = bool(failed_inv_tasks)
                 publish_report(
                     service.engine,
                     owner_id=lease.owner_id,
@@ -444,7 +512,8 @@ def run_worker_tick(
                     report=report,
                     verification=verification,
                     now=utc_now(),
-                    allow_partial=not verification.passed,
+                    allow_partial=not verification.passed or force_partial,
+                    force_partial=force_partial,
                     queue=service.queue,
                     lease=lease,
                     result_artifact_id=f"{run_id}:report:v1",

@@ -107,7 +107,16 @@ def test_gate2_factor_change_and_id_swap_invariance():
     r1 = rank_candidates(f1, s1, features=feat1)
     assert r1[0].instrument_id == "EQ-ZETA"
     assert r1[0].score > r1[1].score
-    assert meta1["counts"] == {"searched": 2, "quoted": 2, "eligible": 2, "investigated": 2, "ranked": 2}
+    assert meta1["counts"] == {
+        "searched": 2,
+        "quoted": 2,
+        "eligible": 2,
+        "sufficient_history": 2,
+        "investigated": 2,
+        "ranked": 2,
+        "data_limited": 0,
+        "excluded": 0,
+    }
 
     # Swap IDs: the stronger candidate (now EQ-ALPHA) STILL wins
     snap2 = _make_snapshot({"EQ-ALPHA": strong, "EQ-ZETA": weak})

@@ -55,13 +55,15 @@ def test_gate1_injected_publication_failure_recovers_atomically(monkeypatch):
     svc = IntegratedService(DB_URL)
     try:
         # Complete snapshot, screen, and investigate so `allocate` is the next task claimed
-        while True:
+        for _ in range(10):
             tasks = c1.get(f"/api/v1/runs/{rid}/tasks").json()["items"]
             alloc_task = next(t for t in tasks if t["task_type"] == "allocate")
             inv_tasks = [t for t in tasks if t["task_type"] == "investigate"]
             if alloc_task["status"] == "READY" and all(t["status"] == "SUCCEEDED" for t in inv_tasks):
                 break
             run_worker_tick(svc, gateway=FakeModelGateway())
+        else:
+            raise AssertionError(f"allocate did not become READY after investigate: {tasks}")
 
         # Inject failure inside publish_report before commit
         from research_app.runtime import worker as worker_mod
@@ -137,13 +139,15 @@ def test_gate1_stale_lease_cannot_overwrite_artifacts_or_publish():
         assert svc.get_stage_artifact(rid, "snapshot") == active_snap
 
         # Complete screen + investigate until allocate is READY, then race allocate lease
-        while True:
+        for _ in range(10):
             tasks = c1.get(f"/api/v1/runs/{rid}/tasks").json()["items"]
             alloc_task = next(t for t in tasks if t["task_type"] == "allocate")
             inv_tasks = [t for t in tasks if t["task_type"] == "investigate"]
             if alloc_task["status"] == "READY" and all(t["status"] == "SUCCEEDED" for t in inv_tasks):
                 break
             run_worker_tick(svc, gateway=FakeModelGateway())
+        else:
+            raise AssertionError(f"allocate did not become READY: {tasks}")
         now2 = datetime.now(UTC)
         stale_alloc_lease = svc.queue.claim_next_task(run_id=rid, now=now2, lease_seconds=5)
         assert stale_alloc_lease is not None and stale_alloc_lease.task_type == "allocate"
@@ -193,13 +197,15 @@ def test_gate1_cancel_race_rejects_late_publication():
     _, rid = _create_queued_run(c1, "cancel-race")
     svc = IntegratedService(DB_URL)
     try:
-        while True:
+        for _ in range(10):
             tasks = c1.get(f"/api/v1/runs/{rid}/tasks").json()["items"]
             alloc_task = next(t for t in tasks if t["task_type"] == "allocate")
             inv_tasks = [t for t in tasks if t["task_type"] == "investigate"]
             if alloc_task["status"] == "READY" and all(t["status"] == "SUCCEEDED" for t in inv_tasks):
                 break
             run_worker_tick(svc, gateway=FakeModelGateway())
+        else:
+            raise AssertionError(f"allocate did not become READY: {tasks}")
 
         # Worker claims allocate, then API cancels run before worker publishes
         alloc_lease = svc.queue.claim_next_task(run_id=rid, now=datetime.now(UTC), lease_seconds=60)

@@ -34,17 +34,18 @@ def publish_report(
     lease: TaskLease | None = None,
     result_artifact_id: str | None = None,
     actual_usage: BudgetDelta | None = None,
+    force_partial: bool = False,
 ) -> tuple[str, bool]:
     """Atomically verify-gate, complete final task (if leased), and persist an immutable report version.
 
     Returns `(report_digest, created)`. Replaying an identical version is idempotent
     and returns `(existing_digest, False)`.
     """
-    if not verification.passed and not allow_partial:
+    if (not verification.passed or force_partial) and not allow_partial:
         codes = ", ".join(f.code for f in verification.findings)
         raise PublicationRejectedError(f"Verification failed; refusing COMPLETE publication ({codes})")
 
-    target_status = RunStatus.COMPLETE if verification.passed else RunStatus.PARTIAL
+    target_status = RunStatus.COMPLETE if (verification.passed and not force_partial) else RunStatus.PARTIAL
 
     with engine.begin() as conn:
         run_row = (

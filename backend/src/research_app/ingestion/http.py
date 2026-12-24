@@ -135,6 +135,21 @@ class ProviderHTTPClient:
         self._should_cancel = should_cancel
         self._client = httpx.AsyncClient(transport=transport, timeout=timeout_seconds)
         self.request_count = 0
+        self.succeeded_count = 0
+        self.throttled_count = 0
+        self.timed_out_count = 0
+        self.failed_count = 0
+        self.retry_count = 0
+
+    def usage_summary(self) -> dict[str, int]:
+        return {
+            "attempts": self.request_count,
+            "succeeded": self.succeeded_count,
+            "throttled": self.throttled_count,
+            "timed_out": self.timed_out_count,
+            "failed": self.failed_count,
+            "retries": self.retry_count,
+        }
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -201,6 +216,8 @@ class ProviderHTTPClient:
                 if self._should_cancel is not None and self._should_cancel():
                     raise CancelledIngestionError("provider request cancelled before attempt")
                 attempts += 1
+                if attempts > 1:
+                    self.retry_count += 1
                 await self._limiter.acquire()
                 self.request_count += 1
                 try:
@@ -208,6 +225,7 @@ class ProviderHTTPClient:
                 except asyncio.CancelledError:
                     raise
                 except httpx.TimeoutException:
+                    self.timed_out_count += 1
                     last_error = ProviderError(
                         ErrorCategory.TIMEOUT,
                         "HTTP_TIMEOUT",
@@ -221,6 +239,7 @@ class ProviderHTTPClient:
                         continue
                     raise last_error
                 except (httpx.TransportError, httpx.RequestError) as exc:
+                    self.failed_count += 1
                     message = redact_secrets(f"provider transport error: {type(exc).__name__}", secrets)
                     last_error = ProviderError(
                         ErrorCategory.TRANSPORT,
@@ -237,6 +256,7 @@ class ProviderHTTPClient:
 
                 status = response.status_code
                 if 200 <= status < 300:
+                    self.succeeded_count += 1
                     content = response.content
                     if len(content) > self._max_response_bytes:
                         raise ProviderError(
@@ -256,6 +276,10 @@ class ProviderHTTPClient:
 
                 retry_after = parse_retry_after(response.headers.get("Retry-After"))
                 classification = classify_http_status(status, response.content, retry_after=retry_after)
+                if classification.category == ErrorCategory.RATE_LIMIT:
+                    self.throttled_count += 1
+                else:
+                    self.failed_count += 1
                 error = classification.to_error(
                     http_status=status,
                     retry_after=retry_after,

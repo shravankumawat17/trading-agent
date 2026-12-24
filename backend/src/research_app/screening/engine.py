@@ -19,8 +19,10 @@ from research_app.contracts import (
 from research_app.quant.indicators import annualized_volatility, max_drawdown, rsi, sma
 from research_app.quant.markets import price_returns
 
-POLICY_VERSION = "screen-v1.1.0"
+POLICY_VERSION = "screen-v1.2.0"
 DEFAULT_BUY_FEE_INR = Decimal("10.00")
+MIN_HISTORY_BARS_SHORT = 10
+MIN_HISTORY_BARS_LONG = 60
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,10 @@ def _clamp(val: Decimal, lo: Decimal, hi: Decimal) -> Decimal:
     return max(lo, min(hi, val))
 
 
+def min_history_bars_for_horizon(horizon: Horizon) -> int:
+    return MIN_HISTORY_BARS_SHORT if horizon_days(horizon) <= 45 else MIN_HISTORY_BARS_LONG
+
+
 def compute_factor_scores(
     snapshot: DatasetSnapshot,
     decisions: list[CandidateDecision],
@@ -94,9 +100,15 @@ def compute_factor_scores(
     *,
     buy_fee_inr: Decimal = DEFAULT_BUY_FEE_INR,
 ) -> tuple[dict[str, Decimal], dict[str, FeatureResult], dict[str, Any]]:
-    """Compute horizon-aware, inspectable factor scores from verified snapshot observations."""
+    """Compute horizon-aware, inspectable factor scores from verified snapshot observations.
+
+    Candidates with fewer than `min_history_bars_for_horizon(request.horizon)` valid candles
+    are scored under `reduced_coverage_quote_fee_only` and sorted strictly below sufficient-history
+    candidates in `rank_candidates`. Scores are deterministic historical descriptors, not return forecasts.
+    """
     weights = select_factor_weights(request)
     days = horizon_days(request.horizon)
+    min_bars = min_history_bars_for_horizon(request.horizon)
     lookback_bars = 20 if days <= 45 else 252
     sma_window = 20 if days <= 45 else 50
     inst_by_id = {i.instrument_id: i for i in snapshot.instruments}
@@ -115,6 +127,9 @@ def compute_factor_scores(
         }
     )
     eligible_count = sum(1 for d in decisions if d.eligible)
+    data_limited_count = sum(1 for d in decisions if d.status == "data_limited")
+    excluded_count = sum(1 for d in decisions if d.status == "excluded")
+    sufficient_history_count = 0
     investigated_count = 0
 
     for dec in decisions:
@@ -132,16 +147,21 @@ def compute_factor_scores(
                 and o.kind == "candle"
                 and o.value is not None
                 and o.status == DataStatus.OK
-                and (o.available_at is None or o.available_at <= request.as_of)
+                and (o.available_at is None or o.available_at <= snapshot.as_of)
+                and o.observed_at <= snapshot.as_of
             ),
             key=lambda o: o.observed_at,
         )
         closes: list[Decimal | None] = [c.value for c in candles if c.value is not None]
         ev_ids = list(dict.fromkeys([*dec.evidence_ids, *(c.evidence.evidence_id for c in candles[-10:])]))
         missing: list[str] = []
-
-        if len(closes) >= 2:
+        has_sufficient_history = len(closes) >= min_bars
+        if len(closes) > 0:
             investigated_count += 1
+        if has_sufficient_history:
+            sufficient_history_count += 1
+
+        if has_sufficient_history:
             start_idx = max(0, len(closes) - 1 - lookback_bars)
             start_p = closes[start_idx]
             end_p = closes[-1]
@@ -168,7 +188,16 @@ def compute_factor_scores(
             vol = None
             mdd = None
             latest_rsi = None
-            missing.extend(["momentum_return", "trend_vs_sma", "annualized_volatility", "max_drawdown", "rsi_14"])
+            missing.extend(
+                [
+                    "insufficient_history_bars",
+                    "momentum_return",
+                    "trend_vs_sma",
+                    "annualized_volatility",
+                    "max_drawdown",
+                    "rsi_14",
+                ]
+            )
 
         price = dec.price_inr or Decimal(0)
         if inst.asset_type in (AssetType.MUTUAL_FUND, AssetType.COMMODITY_FUND):
@@ -177,26 +206,30 @@ def compute_factor_scores(
             min_cost = price * inst.lot_size + buy_fee_inr
         fee_eff = Decimal(1) - _clamp(buy_fee_inr / max(min_cost, Decimal(1)), Decimal(0), Decimal(1))
 
-        # Combine available factors; penalize missing history so unverified names never outrank verified ones.
-        composite = weights.fee_efficiency * fee_eff
-        if momentum is not None:
-            composite += weights.momentum * _clamp(momentum, Decimal("-0.50"), Decimal("0.50"))
-        if trend_vs_sma is not None:
-            composite += weights.trend * _clamp(trend_vs_sma, Decimal("-0.30"), Decimal("0.30"))
-        if vol is not None:
-            composite -= weights.volatility_penalty * _clamp(vol, Decimal(0), Decimal("1.50"))
-        if mdd is not None:
-            composite += weights.drawdown_penalty * _clamp(mdd, Decimal("-1.00"), Decimal(0))
-        if len(closes) >= 2:
-            composite += Decimal("0.2500")  # Verified history coverage bonus
+        if has_sufficient_history:
+            composite = weights.fee_efficiency * fee_eff
+            if momentum is not None:
+                composite += weights.momentum * _clamp(momentum, Decimal("-0.50"), Decimal("0.50"))
+            if trend_vs_sma is not None:
+                composite += weights.trend * _clamp(trend_vs_sma, Decimal("-0.30"), Decimal("0.30"))
+            if vol is not None:
+                composite -= weights.volatility_penalty * _clamp(vol, Decimal(0), Decimal("1.50"))
+            if mdd is not None:
+                composite += weights.drawdown_penalty * _clamp(mdd, Decimal("-1.00"), Decimal(0))
+            method_name = f"horizon_factor_{weights.horizon_bucket}"
+            method_ver = weights.version
+        else:
+            composite = weights.fee_efficiency * fee_eff
+            method_name = "reduced_coverage_quote_fee_only"
+            method_ver = "reduced-coverage-v1.0.0"
 
         score = composite.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
         scores[dec.instrument_id] = score
         features[dec.instrument_id] = FeatureResult(
             instrument_id=dec.instrument_id,
             snapshot_id=snapshot.snapshot_id,
-            method=f"horizon_factor_{weights.horizon_bucket}",
-            method_version=weights.version,
+            method=method_name,
+            method_version=method_ver,
             values={
                 "momentum_return": momentum.quantize(Decimal("0.0001")) if momentum is not None else None,
                 "trend_vs_sma": trend_vs_sma.quantize(Decimal("0.0001")) if trend_vs_sma is not None else None,
@@ -205,6 +238,7 @@ def compute_factor_scores(
                 "rsi_14": latest_rsi.quantize(Decimal("0.01")) if latest_rsi is not None else None,
                 "fee_efficiency": fee_eff.quantize(Decimal("0.0001")),
                 "history_bars": Decimal(len(closes)),
+                "sufficient_history": Decimal(1) if has_sufficient_history else Decimal(0),
                 "composite_score": score,
             },
             units={
@@ -215,17 +249,30 @@ def compute_factor_scores(
                 "rsi_14": "index_0_100",
                 "fee_efficiency": "fraction",
                 "history_bars": "count",
+                "sufficient_history": "boolean_0_1",
                 "composite_score": "score",
             },
             evidence_ids=ev_ids,
             missing_fields=missing,
         )
 
+    coverage_status = (
+        "no_eligible"
+        if eligible_count == 0
+        else (
+            "full"
+            if sufficient_history_count == eligible_count
+            else ("partial_coverage" if sufficient_history_count > 0 else "insufficient_history")
+        )
+    )
     metadata = {
         "policy_version": POLICY_VERSION,
         "weights_version": weights.version,
         "horizon_bucket": weights.horizon_bucket,
         "horizon_days": days,
+        "min_history_bars": min_bars,
+        "coverage_status": coverage_status,
+        "all_insufficient_history": eligible_count > 0 and sufficient_history_count == 0,
         "weights": {
             "momentum_return": str(weights.momentum),
             "trend_vs_sma": str(weights.trend),
@@ -233,13 +280,16 @@ def compute_factor_scores(
             "drawdown_penalty": str(weights.drawdown_penalty),
             "fee_efficiency": str(weights.fee_efficiency),
         },
-        "tie_break": "score_desc, history_bars_desc, instrument_id_asc",
+        "tie_break": "sufficient_history_desc, score_desc, history_bars_desc, instrument_id_asc",
         "counts": {
             "searched": searched,
             "quoted": quoted,
             "eligible": eligible_count,
+            "sufficient_history": sufficient_history_count,
             "investigated": investigated_count,
             "ranked": len(scores),
+            "data_limited": data_limited_count,
+            "excluded": excluded_count,
         },
     }
     return scores, features, metadata
@@ -269,7 +319,7 @@ def hard_filter(
             status, reason = "excluded", "NOT_TRADABLE"
         elif obs is None or price is None or obs.status == DataStatus.MISSING:
             status, reason = "data_limited", "MISSING_REQUIRED_QUOTE"
-        elif obs.available_at is not None and obs.available_at > request.as_of:
+        elif (obs.available_at is not None and obs.available_at > snapshot.as_of) or obs.observed_at > snapshot.as_of:
             status, reason = "data_limited", "FUTURE_OBSERVATION_EXCLUDED"
         elif obs.status != DataStatus.OK:
             status, reason = "data_limited", "STALE_QUOTE"
@@ -309,10 +359,11 @@ def rank_candidates(
     eligible = [d for d in decisions if d.eligible]
     non_eligible = [d for d in decisions if not d.eligible]
 
-    def _sort_key(d: CandidateDecision) -> tuple[Decimal, Decimal, str]:
+    def _sort_key(d: CandidateDecision) -> tuple[int, Decimal, Decimal, str]:
         feat = feat_map.get(d.instrument_id)
+        suff = int(feat.values.get("sufficient_history") or 0) if feat else 0
         bars = (feat.values.get("history_bars") or Decimal(0)) if feat else Decimal(0)
-        return (-scores.get(d.instrument_id, Decimal(0)), -bars, d.instrument_id)
+        return (0 if suff else 1, -scores.get(d.instrument_id, Decimal(0)), -bars, d.instrument_id)
 
     eligible_sorted = sorted(eligible, key=_sort_key)
     ranked: list[CandidateDecision] = []

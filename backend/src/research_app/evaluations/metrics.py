@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -48,3 +50,166 @@ def calibrate_probability_gate(
     if out_of_sample_count < min_required_samples:
         return None
     return max(Decimal(0), min(Decimal(1), raw_probability))
+
+
+def evaluate_ranking_walk_forward(
+    price_series_by_id: dict[str, list[tuple[datetime, Decimal]]],
+    *,
+    train_size: int,
+    test_size: int,
+    embargo: int = 1,
+    capital_inr: Decimal = Decimal("5000.00"),
+    buy_fee_inr: Decimal = Decimal("10.00"),
+    synthetic: bool = True,
+) -> dict[str, Any]:
+    """Leakage-free point-in-time evaluation of the ranking method against equal-weight and cash baselines.
+
+    Uses `purged_walk_forward_split` so ranking only sees `train_indices` and outcomes are measured
+    on `test_indices` after `embargo`. Never claims predictive performance from synthetic data.
+    """
+    import hashlib
+
+    from research_app.contracts import (
+        AssetType,
+        DatasetSnapshot,
+        DataStatus,
+        EvidenceRef,
+        InstrumentIdentity,
+        ResearchRequest,
+        Rights,
+        SourceObservation,
+    )
+    from research_app.screening.engine import compute_factor_scores, hard_filter, rank_candidates
+
+    if not price_series_by_id:
+        raise ValueError("price_series_by_id cannot be empty")
+    min_len = min(len(v) for v in price_series_by_id.values())
+    split = purged_walk_forward_split(min_len, train_size=train_size, test_size=test_size, embargo=embargo)
+
+    # Align on the shortest common timeline (all series must have matching dates in the split)
+    sample_series = next(iter(price_series_by_id.values()))
+    train_start_ts = sample_series[split.train_indices[0]][0]
+    train_end_ts = sample_series[split.train_indices[-1]][0]
+    test_start_ts = sample_series[split.test_indices[0]][0]
+    test_end_ts = sample_series[split.test_indices[-1]][0]
+
+    rights = Rights(source_id="synthetic" if synthetic else "local_authorized", local_storage=True)
+    instruments: list[InstrumentIdentity] = []
+    observations: list[SourceObservation] = []
+
+    for iid in sorted(price_series_by_id):
+        pts = price_series_by_id[iid]
+        instruments.append(InstrumentIdentity(instrument_id=iid, name=iid, asset_type=AssetType.EQUITY, active=True))
+        # Only train_indices are visible at train_end_ts!
+        train_pts = [pts[i] for i in split.train_indices]
+        q_ts, q_price = train_pts[-1]
+        q_ev = EvidenceRef(
+            evidence_id=f"eval-q-{iid}",
+            source_id=rights.source_id,
+            artifact_id=f"eval-{iid}",
+            digest=hashlib.sha256(f"{iid}:{q_price}".encode()).hexdigest(),
+            locator="eval://quote",
+            instrument_id=iid,
+            available_at=q_ts,
+            retrieved_at=q_ts,
+            rights=rights,
+        )
+        observations.append(
+            SourceObservation(
+                instrument_id=iid,
+                kind="quote",
+                value=q_price,
+                unit="INR",
+                observed_at=q_ts,
+                available_at=q_ts,
+                retrieved_at=q_ts,
+                status=DataStatus.OK,
+                evidence=q_ev,
+            )
+        )
+        for idx, (ts, price) in enumerate(train_pts):
+            c_ev = EvidenceRef(
+                evidence_id=f"eval-c-{iid}-{idx}",
+                source_id=rights.source_id,
+                artifact_id=f"eval-{iid}-{idx}",
+                digest=hashlib.sha256(f"{iid}:{idx}:{price}".encode()).hexdigest(),
+                locator="eval://candle",
+                instrument_id=iid,
+                available_at=ts,
+                retrieved_at=ts,
+                rights=rights,
+            )
+            observations.append(
+                SourceObservation(
+                    instrument_id=iid,
+                    kind="candle",
+                    value=price,
+                    unit="INR",
+                    observed_at=ts,
+                    available_at=ts,
+                    retrieved_at=ts,
+                    status=DataStatus.OK,
+                    evidence=c_ev,
+                )
+            )
+
+    req = ResearchRequest(
+        capital_inr=capital_inr,
+        asset_types=[AssetType.EQUITY],
+        horizon={"unit": "trading_session", "value": test_size},
+        as_of=train_end_ts,
+    )
+    snap = DatasetSnapshot(
+        snapshot_id="eval-snap",
+        as_of=train_end_ts,
+        digest="e" * 64,
+        instruments=instruments,
+        observations=observations,
+        synthetic=synthetic,
+    )
+    filtered = hard_filter(snap, req, buy_fee_inr=buy_fee_inr)
+    scores, feats, meta = compute_factor_scores(snap, filtered, req, buy_fee_inr=buy_fee_inr)
+    ranked = [c for c in rank_candidates(filtered, scores, features=feats) if c.eligible]
+
+    def _net_return(iid: str) -> Decimal | None:
+        pts = price_series_by_id[iid]
+        entry_p = pts[split.test_indices[0]][1]
+        exit_p = pts[split.test_indices[-1]][1]
+        if capital_inr < entry_p + buy_fee_inr or entry_p <= 0:
+            return Decimal("0.0000")
+        qty = int((capital_inr - buy_fee_inr) // entry_p)
+        if qty <= 0:
+            return Decimal("0.0000")
+        spent = Decimal(qty) * entry_p + buy_fee_inr
+        end_val = Decimal(qty) * exit_p + (capital_inr - spent)
+        return ((end_val - capital_inr) / capital_inr).quantize(Decimal("0.0001"))
+
+    top_id = ranked[0].instrument_id if ranked else None
+    top_ret = _net_return(top_id) if top_id else Decimal("0.0000")
+
+    ew_rets = [r for iid in sorted(price_series_by_id) if (r := _net_return(iid)) is not None]
+    ew_avg = (
+        (sum(ew_rets, Decimal(0)) / Decimal(len(ew_rets))).quantize(Decimal("0.0001")) if ew_rets else Decimal("0.0000")
+    )
+
+    return {
+        "synthetic": synthetic,
+        "live_performance_verified": False,
+        "sample_size": len(price_series_by_id),
+        "train_window": f"{train_start_ts.date().isoformat()}..{train_end_ts.date().isoformat()}",
+        "test_window": f"{test_start_ts.date().isoformat()}..{test_end_ts.date().isoformat()}",
+        "embargo_bars": embargo,
+        "method_version": meta["weights_version"],
+        "coverage_status": meta["coverage_status"],
+        "costs_included": f"buy_fee_inr={buy_fee_inr}",
+        "costs_excluded": ["brokerage_stt_gst_stamp_duty", "slippage", "exit_fee"],
+        "ranked_top_pick": top_id,
+        "ranked_net_return": str(top_ret),
+        "equal_weight_net_return": str(ew_avg),
+        "cash_return": "0.0000",
+        "disclaimer": (
+            "Synthetic fixture walk-forward evaluation only; does not verify live predictive performance."
+            if synthetic
+            else "Out-of-sample walk-forward evaluation on local authorized dataset."
+        ),
+    }
