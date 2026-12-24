@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { createApiClient } from "@/api/client-wrapper/client";
 import type { AssetType, PortfolioValuation } from "@/api/client-wrapper/types";
@@ -60,6 +61,7 @@ const SUBTABS: Array<{ id: "all" | AssetType; label: string }> = [
 type MoverFilter = "all" | "under500" | "gainers" | "losers";
 
 export default function WorkspaceOverviewPage() {
+  const router = useRouter();
   const { mode, connectionState, health, sessions, sessionsLoading } = useWorkspace();
   const [valuation, setValuation] = useState<PortfolioValuation | null>(null);
   const [portfolioLoading, setPortfolioLoading] = useState(true);
@@ -70,7 +72,8 @@ export default function WorkspaceOverviewPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
   const [entryCount, setEntryCount] = useState<number>(0);
-  const [leftRailMode, setLeftRailMode] = useState<"watchlist" | "ai">("watchlist");
+  const [leftRailMode, setLeftRailMode] = useState<"watchlist" | "ai">("ai");
+  const [heroPrompt, setHeroPrompt] = useState("");
 
   const {
     items: filtered,
@@ -184,12 +187,22 @@ export default function WorkspaceOverviewPage() {
         : "/assets/eq%3ANSE%3AINE002A01018";
   const pnlNum = valuation ? Number(valuation.unrealized_pnl_inr) : 0;
 
+  const handleHeroSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = heroPrompt.trim();
+    if (!trimmed) {
+      router.push("/research");
+      return;
+    }
+    router.push(`/research?mode=ask&prompt=${encodeURIComponent(trimmed)}`);
+  };
+
   return (
     <div className="stack-lg">
       {/* Compact Header */}
       <div className="page-header">
         <div className="page-header-copy">
-          <h1>Market &amp; Research Workspace</h1>
+          <h1>AI Research &amp; Market Workspace</h1>
           <p className="small muted">
             {connectionState === "checking"
               ? "Checking backend and data provider connection…"
@@ -210,11 +223,72 @@ export default function WorkspaceOverviewPage() {
             <span>Portfolio</span>
           </Link>
           <Link href="/research" className="btn btn-sm btn-primary">
-            <IconMessage size={14} />
-            <span>Start Research</span>
+            <IconSparkles size={14} />
+            <span>Launch AI Agent</span>
           </Link>
         </div>
       </div>
+
+      {/* Hero AI Research Agent Command Card */}
+      <section className="ai-hero-card" aria-label="AI Research Agent">
+        <div className="ai-hero-top">
+          <div className="stack" style={{ gap: 6 }}>
+            <span className="ai-hero-badge">
+              <IconSparkles size={13} />
+              <span>Autonomous AI Research Agent</span>
+            </span>
+            <h2 className="ai-hero-title">
+              Ask the AI Research Agent or launch a Deep INR Allocation Scan
+            </h2>
+            <p className="ai-hero-sub">
+              Screens NSE/BSE equities, ETFs, mutual funds &amp; commodities, verifies quote freshness,
+              checks citations, and computes whole-share INR sizing.
+            </p>
+          </div>
+          <div className="ai-hero-ctas">
+            <Link href="/research" className="btn btn-primary">
+              <IconSparkles size={15} />
+              <span>Open AI Studio</span>
+            </Link>
+            <Link href="/research?mode=scan" className="btn ai-hero-secondary-btn">
+              <span>Deep INR Scan</span>
+              <IconArrowRight size={14} />
+            </Link>
+          </div>
+        </div>
+
+        <form className="ai-hero-form" onSubmit={handleHeroSubmit}>
+          <input
+            type="text"
+            className="ai-hero-input"
+            value={heroPrompt}
+            onChange={(e) => setHeroPrompt(e.target.value)}
+            placeholder="Ask anything: e.g. Screen NSE stocks under ₹500, or compare Nifty 50 ETF vs Gold ETF for 6 months…"
+            aria-label="Ask the AI Research Agent"
+          />
+          <button type="submit" className="btn btn-primary">
+            <IconMessage size={14} />
+            <span>Ask Agent</span>
+          </button>
+        </form>
+
+        <div className="ai-hero-chips">
+          {[
+            "Allocate ₹5,000 across Indian equities for 30 days",
+            "Compare Nifty 50 ETF vs Gold ETF for 90 days",
+            "Screen top liquid NSE stocks under ₹500",
+          ].map((promptText) => (
+            <Link
+              key={promptText}
+              href={`/research?mode=ask&prompt=${encodeURIComponent(promptText)}`}
+              className="ai-hero-chip"
+            >
+              <IconSparkles size={12} />
+              <span>{promptText}</span>
+            </Link>
+          ))}
+        </div>
+      </section>
 
       {/* Split Terminal Layout: Watchlist Rail + Main Discovery Canvas */}
       <div className="terminal-layout">

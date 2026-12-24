@@ -5,8 +5,10 @@ import * as m from "motion/react-m";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { NotificationBell } from "@/components/layout/NotificationBell";
 import { Badge } from "@/components/ui/Badge";
 import {
+  IconBell,
   IconBriefcase,
   IconChevronDown,
   IconCompass,
@@ -19,6 +21,7 @@ import {
   IconRefresh,
   IconSearch,
   IconSettings,
+  IconSparkles,
   IconX,
 } from "@/components/ui/Icons";
 import { formatTimestamp } from "@/lib/format";
@@ -32,6 +35,7 @@ function routeTitle(pathname: string): string {
   if (pathname.startsWith("/portfolio")) return "Portfolio Ledger";
   if (pathname.startsWith("/assets")) return "Market Explorer";
   if (pathname.startsWith("/history")) return "Session History";
+  if (pathname.startsWith("/notifications")) return "Messages & Alerts";
   if (pathname.startsWith("/settings")) return "Settings";
   if (pathname.includes("/runs/")) return "Research Allocation Report";
   if (pathname.startsWith("/sessions/")) return "AI Research Session";
@@ -196,10 +200,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const quickNavItems = useMemo(
     () => [
+      { label: "AI Research Agent", meta: "Primary Studio", href: "/research" },
       { label: "Market Overview", meta: "Workspace", href: "/workspace" },
       { label: "Market Explorer", meta: "Charts & Quotes", href: explorerHref },
-      { label: "AI Research", meta: "New Session", href: "/research" },
       { label: "Portfolio Ledger", meta: "Holdings & P&L", href: "/portfolio" },
+      { label: "Messages & Alerts", meta: "Live Moves & AI News", href: "/notifications" },
       { label: "Session History", meta: "Saved Runs", href: "/history" },
       { label: "Settings & Methodology", meta: "Preferences", href: "/settings" },
       { label: "Landing Story", meta: "Product Overview", href: "/" },
@@ -352,6 +357,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <nav className="nav-section" aria-label="Primary">
           <div className="nav-label">Workspace</div>
           <Link
+            href="/research"
+            onClick={closeNav}
+            className={`nav-link ${pathname.startsWith("/research") ? "active" : ""}`}
+          >
+            <IconSparkles size={16} />
+            <span>AI Research</span>
+          </Link>
+          <Link
             href="/workspace"
             onClick={closeNav}
             className={`nav-link ${pathname === "/workspace" ? "active" : ""}`}
@@ -368,20 +381,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <span>Market Explorer</span>
           </Link>
           <Link
-            href="/research"
-            onClick={closeNav}
-            className={`nav-link ${pathname.startsWith("/research") ? "active" : ""}`}
-          >
-            <IconMessage size={16} />
-            <span>AI Research</span>
-          </Link>
-          <Link
             href="/portfolio"
             onClick={closeNav}
             className={`nav-link ${pathname.startsWith("/portfolio") ? "active" : ""}`}
           >
             <IconBriefcase size={16} />
             <span>Portfolio</span>
+          </Link>
+          <Link
+            href="/notifications"
+            onClick={closeNav}
+            className={`nav-link ${pathname.startsWith("/notifications") ? "active" : ""}`}
+          >
+            <IconBell size={16} />
+            <span>Alerts &amp; News</span>
           </Link>
           <Link
             href="/history"
@@ -710,6 +723,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
               <nav className="topnav-links" aria-label="Primary">
                 <Link
+                  href="/research"
+                  className={`topnav-link ${pathname.startsWith("/research") ? "active" : ""}`}
+                  style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                >
+                  <IconSparkles size={14} />
+                  <span>AI Research</span>
+                </Link>
+                <Link
                   href="/workspace"
                   className={`topnav-link ${pathname === "/workspace" ? "active" : ""}`}
                 >
@@ -720,12 +741,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   className={`topnav-link ${pathname.startsWith("/assets") ? "active" : ""}`}
                 >
                   Explorer
-                </Link>
-                <Link
-                  href="/research"
-                  className={`topnav-link ${pathname.startsWith("/research") ? "active" : ""}`}
-                >
-                  Research
                 </Link>
                 <Link
                   href="/portfolio"
@@ -752,6 +767,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
                   {moreOpen && (
                     <div className="topnav-dropdown" role="menu">
+                      <Link
+                        href="/notifications"
+                        role="menuitem"
+                        className={`topnav-dropdown-item ${pathname.startsWith("/notifications") ? "active" : ""}`}
+                        onClick={() => setMoreOpen(false)}
+                      >
+                        <div className="topnav-dropdown-icon">
+                          <IconBell size={15} />
+                        </div>
+                        <div>
+                          <div className="topnav-dropdown-title">Messages &amp; Alerts</div>
+                          <div className="topnav-dropdown-desc">Live stock moves, AI briefs &amp; news</div>
+                        </div>
+                      </Link>
+
                       <Link
                         href="/history"
                         role="menuitem"
@@ -842,6 +872,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Badge label={badgeLabel} tone={badgeTone} />
               </Link>
 
+              <NotificationBell />
+
               <Link
                 href="/settings"
                 className={`topnav-icon-btn ${pathname.startsWith("/settings") ? "active" : ""}`}
@@ -896,6 +928,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link href="/settings" style={{ textDecoration: "none" }}>
               <Badge label={badgeLabel} tone={badgeTone} />
             </Link>
+            <NotificationBell />
             {!pathname.startsWith("/research") && (
               <Link href="/research" className="btn btn-sm btn-primary">
                 <IconPlus size={14} />

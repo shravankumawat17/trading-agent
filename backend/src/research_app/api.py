@@ -13,6 +13,7 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
 
 from .contracts import (
@@ -49,7 +50,19 @@ from .observability import METRICS, configure_logging, correlation_context, log_
 from .portfolio.calculations.ledger import value_portfolio_ledger
 from .portfolio.repository import IdempotencyConflictError
 from .runtime.market_data import auth_manager, cache_stats
+from .runtime.notifications_feed import (
+    NotificationFeedResponse,
+    NotificationItem,
+    build_ai_market_brief,
+    get_notification_feed,
+)
 from .runtime.service import IntegratedService
+
+
+class AiBriefRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    focus: str | None = None
 
 ERRORS = {
     400: {"model": ErrorEnvelope},
@@ -831,6 +844,22 @@ def create_app(
             return auth_mgr.probe_quote(instrument_key=instrument_key)
         except UpstoxAuthError as exc:
             raise HTTPException(exc.http_status, exc.message) from exc
+
+    @app.get("/api/v1/notifications", response_model=NotificationFeedResponse, responses=ERRORS)
+    def list_notifications(
+        category: str = Query(default="all", pattern="^(all|fluctuation|ai_brief|news|ai_news)$"),
+        limit: int = Query(default=30, ge=1, le=60),
+        refresh: bool = Query(default=False),
+    ) -> NotificationFeedResponse:
+        return get_notification_feed(category=category, limit=limit, refresh=refresh)
+
+    @app.post("/api/v1/notifications/ai-brief", response_model=NotificationItem, responses=ERRORS)
+    def generate_ai_brief(body: AiBriefRequest | None = None) -> NotificationItem:
+        feed = get_notification_feed(category="all", limit=30, refresh=False)
+        flucts = [it for it in feed.items if it.category == "fluctuation"]
+        news = [it for it in feed.items if it.category in ("news", "ai_news")]
+        brief, _ = build_ai_market_brief(flucts, news, focus=body.focus if body else None)
+        return brief
 
     if seed_golden and pg_service is None:
         sid = "00000000-0000-0000-0000-000000000001"

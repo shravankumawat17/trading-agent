@@ -311,11 +311,11 @@ export function LandingStory() {
             </nav>
 
             <div className="landing-nav-actions">
-              <Link href="/research" className="btn-landing-outline btn-nav-secondary">
-                AI Research
+              <Link href="/workspace" className="btn-landing-outline btn-nav-secondary">
+                Dashboard
               </Link>
-              <Link href="/workspace" className="btn-landing-violet">
-                Open Dashboard
+              <Link href="/research" className="btn-landing-violet">
+                Launch AI Agent
                 <IconArrowRight width={15} height={15} />
               </Link>
             </div>
@@ -338,37 +338,37 @@ export function LandingStory() {
               <div className="hero-copy-col">
                 <span className="hero-obsidian-tag">
                   <span className="hero-obsidian-tag-dot" aria-hidden="true" />
-                  Indian Equities, ETFs &amp; Funds · Read-Only
+                  Autonomous AI Research Agent · Indian Markets
                 </span>
 
                 <SplitTextReveal
                   as="h1"
                   className="hero-title hero-title-obsidian"
-                  text="Clarity before every rupee you invest in India."
+                  text="Your AI Research Agent for every rupee you invest in India."
                   staggerMs={45}
                   immediate
                 />
 
                 <p className="hero-lead hero-lead-obsidian">
-                  A private Indian investment research workspace for shares, ETFs, mutual funds, and
-                  commodity vehicles. Verify freshness, compare evidence, size whole-unit INR
-                  allocations, and track manual broker fills in one calm place.
+                  An autonomous research agent that screens NSE &amp; BSE equities, ETFs, mutual
+                  funds, and commodity vehicles—verifying data freshness, comparing evidence, and
+                  sizing whole-unit INR allocations with full citations.
                 </p>
 
                 <div className="hero-cta-row">
-                  <Link href="/workspace" className="btn-landing-violet btn-landing-lg">
-                    Open Market Dashboard
+                  <Link href="/research" className="btn-landing-violet btn-landing-lg">
+                    Launch AI Research Agent
                     <IconArrowRight width={16} height={16} />
                   </Link>
-                  <Link href="/research" className="btn-landing-ghost">
-                    Start AI Research
+                  <Link href="/workspace" className="btn-landing-ghost">
+                    Explore Market Workspace
                   </Link>
                 </div>
 
                 <div className="hero-live-strip hero-live-strip-obsidian">
                   <div>
-                    <strong>Shares, ETFs &amp; Funds</strong>
-                    <span>NSE/BSE quotes, NAV &amp; commodity vehicles</span>
+                    <strong>Autonomous Agent</strong>
+                    <span>Screens, compares &amp; verifies evidence</span>
                   </div>
                   <div>
                     <strong>Whole-Unit INR</strong>
