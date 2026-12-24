@@ -10,6 +10,8 @@
     if (d === "compact" || d === "comfortable") {
       document.documentElement.setAttribute("data-density", d);
     }
+    var n = window.localStorage.getItem("ira-nav-layout");
+    document.documentElement.setAttribute("data-nav-layout", n === "vertical" ? "vertical" : "horizontal");
   } catch (e) {
     // Ignore restricted storage access
   }

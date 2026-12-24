@@ -7,7 +7,9 @@ import { createApiClient } from "@/api/client-wrapper/client";
 import { parseApiError } from "@/api/client-wrapper/errors";
 import type { AssetSeries, AssetType, CandidateDecision } from "@/api/client-wrapper/types";
 import { AssetChart } from "@/components/charts/AssetChart";
+import { SideAiPanel } from "@/components/research/SideAiPanel";
 import { Badge } from "@/components/ui/Badge";
+import { IconSparkles } from "@/components/ui/Icons";
 import { demoAdapter } from "@/lib/demo-adapter";
 import { DEMO_EVIDENCE } from "@/lib/demo-fixtures";
 import {
@@ -36,6 +38,7 @@ export default function AssetWorkspacePage() {
   const [decision, setDecision] = useState<CandidateDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>("overview");
+  const [sideAiOpen, setSideAiOpen] = useState(true);
   const [universeFilter, setUniverseFilter] = useState<"all" | AssetType>("all");
   const [watchlistQuery, setWatchlistQuery] = useState("");
   const [watchlistPage, setWatchlistPage] = useState(1);
@@ -195,11 +198,21 @@ export default function AssetWorkspacePage() {
           ) : (
             <Badge label="Day change unavailable" tone="neutral" />
           )}
+          <button
+            type="button"
+            className={`side-ai-toggle-pill ${sideAiOpen ? "is-active" : ""}`}
+            onClick={() => setSideAiOpen((v) => !v)}
+            aria-expanded={sideAiOpen}
+            title={sideAiOpen ? "Hide Side AI chat" : "Open Side AI chat"}
+          >
+            <IconSparkles size={13} />
+            <span>AI</span>
+          </button>
           <Link
             href={`/research?instrumentId=${encodeURIComponent(assetId)}&name=${encodeURIComponent(meta?.name ?? assetId)}&exchange=${encodeURIComponent(assetId.split(":")[1] || "")}&prompt=${encodeURIComponent(`Analyze ${meta?.name ?? assetId} (${assetId}) with its current price and key risks.`)}`}
             className="btn btn-sm btn-primary"
           >
-            Ask AI
+            Deep Research
           </Link>
           {runId && (
             <Link
@@ -212,7 +225,23 @@ export default function AssetWorkspacePage() {
         </div>
       </div>
 
-      <div className="explorer-split">
+      <div className={sideAiOpen ? "explorer-split explorer-split-with-ai" : "explorer-split"}>
+        {sideAiOpen && (
+          <SideAiPanel
+            instrumentId={assetId}
+            instrumentName={meta?.name}
+            symbol={meta?.symbol}
+            assetType={meta?.asset_type}
+            priceInr={displayPrice || undefined}
+            changeLabel={meta?.change_label}
+            demoThesis={meta?.thesis}
+            demoRisks={meta?.risks}
+            demoCatalysts={meta?.catalysts}
+            demoInvalidation={meta?.invalidation}
+            title="Stock AI"
+            onClose={() => setSideAiOpen(false)}
+          />
+        )}
         <div className="stack-lg">
           {isCommodityAsset(assetId) && (
             <div className="banner banner-info">

@@ -828,11 +828,13 @@ class IntegratedService:
         evidence_refs: list[EvidenceRef] = []
         quote_lookups: list[dict[str, Any]] = []
         market_lines: list[str] = []
+        matched_instruments: list[Any] = []
         if live:
             try:
                 from .market_data import live_quotes_with_observations, match_instruments_for_text
 
                 matched = match_instruments_for_text(user_text, limit=8)
+                matched_instruments = matched
                 quotes, raw_observations = live_quotes_with_observations([m.instrument_id for m in matched])
                 if parent_run_id and raw_observations:
                     self.save_evidence_for_snapshot(parent_run_id, raw_observations)
@@ -920,11 +922,33 @@ class IntegratedService:
                     f"{c.instrument_id}={c.status}({c.reason_code}, INR {c.price_inr})" for c in rep.candidates[:10]
                 )
 
-        # Shared data-rights policy: never send Upstox-restricted data or private context to hosted NVIDIA
+        # Shared data-rights policy: never send Upstox-restricted data or private context to hosted NVIDIA.
+        # When NVIDIA is configured on live Upstox, fetch public Yahoo Finance (.NS/.BO) data for NVIDIA instead.
         configured_gateway = gateway_from_environment()
+        model_market_lines = market_lines
+        model_evidence_refs = evidence_refs
+        model_report_context = report_context
+
+        if isinstance(configured_gateway, NvidiaModelGateway) and live:
+            from .public_research import fetch_public_research_quotes
+
+            public_lines, public_refs = fetch_public_research_quotes(matched_instruments)
+            for ev in public_refs:
+                self._save_chat_evidence(ev)
+                if ev.evidence_id not in persisted_evidence_ids:
+                    persisted_evidence_ids.append(ev.evidence_id)
+            model_market_lines = public_lines or [
+                "- Public Yahoo Finance quote lookup returned no matches; answer using general Indian market principles and note live Upstox quotes are shown in the UI cards."
+            ]
+            model_evidence_refs = public_refs
+            model_report_context = ""
+
         try:
-            selected_gateway = evidence_gateway(configured_gateway, evidence_refs)
-            if isinstance(selected_gateway, NvidiaModelGateway) and (live or has_private_context):
+            selected_gateway = evidence_gateway(configured_gateway, model_evidence_refs)
+            if isinstance(selected_gateway, NvidiaModelGateway) and (
+                (live and any(not e.rights.hosted_model for e in model_evidence_refs))
+                or (has_private_context and bool(model_report_context))
+            ):
                 selected_gateway = LocalModelGateway()
         except ModelGatewayError as exc:
             selected_gateway = None
@@ -937,8 +961,8 @@ class IntegratedService:
             "Use the INR market data below to guide the user clearly on stock selection, affordability, "
             "capital allocation, pros/cons, and key risks. Never invent prices, never promise guaranteed profits, "
             "and remind the user that final order execution happens on their external broker.\n\n"
-            f"Market Data:\n{chr(10).join(market_lines)}\n"
-            f"{report_context}\n"
+            f"Market Data:\n{chr(10).join(model_market_lines)}\n"
+            f"{model_report_context}\n"
             f"{('Recent Conversation:' + chr(10) + history_text + chr(10)) if history_text else ''}"
             f"User Question: {user_text}"
         )

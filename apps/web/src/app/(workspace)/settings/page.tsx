@@ -26,6 +26,8 @@ export default function SettingsPage() {
   const [section, setSection] = useState<SectionId>("display");
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
+  const [navLayout, setNavLayout] = useState<"horizontal" | "vertical">("horizontal");
+  const [sidebarAutoMinimize, setSidebarAutoMinimize] = useState(true);
   const [note, setNote] = useState<{ text: string; tone: "positive" | "negative" | "info" } | null>(null);
   const [upstox, setUpstox] = useState<UpstoxStatus | null>(null);
   const [upstoxError, setUpstoxError] = useState<string | null>(null);
@@ -60,6 +62,10 @@ export default function SettingsPage() {
     else setTheme("light");
     const savedDensity = window.localStorage.getItem("ira-density");
     if (savedDensity === "compact" || savedDensity === "comfortable") setDensity(savedDensity);
+    const savedNavLayout = window.localStorage.getItem("ira-nav-layout");
+    setNavLayout(savedNavLayout === "vertical" ? "vertical" : "horizontal");
+    const savedAutoMinimize = window.localStorage.getItem("ira-sidebar-auto-minimize");
+    if (savedAutoMinimize === "0") setSidebarAutoMinimize(false);
   }, []);
 
   const applyTheme = (next: "light" | "dark") => {
@@ -74,6 +80,27 @@ export default function SettingsPage() {
     window.localStorage.setItem("ira-density", next);
     document.documentElement.setAttribute("data-density", next);
     setNote({ text: `Table density set to ${next}.`, tone: "positive" });
+  };
+
+  const applyNavLayout = (next: "horizontal" | "vertical") => {
+    setNavLayout(next);
+    window.localStorage.setItem("ira-nav-layout", next);
+    document.documentElement.setAttribute("data-nav-layout", next);
+    window.dispatchEvent(new CustomEvent("ira-nav-layout-change", { detail: next }));
+    setNote({
+      text: `Navigation layout set to ${next === "horizontal" ? "Horizontal (Top Bar)" : "Vertical (Left Panel)"}.`,
+      tone: "positive",
+    });
+  };
+
+  const applySidebarAutoMinimize = (next: boolean) => {
+    setSidebarAutoMinimize(next);
+    window.localStorage.setItem("ira-sidebar-auto-minimize", next ? "1" : "0");
+    window.dispatchEvent(new CustomEvent("ira-sidebar-auto-minimize-change", { detail: next }));
+    setNote({
+      text: `Sidebar auto-minimize turned ${next ? "on" : "off"}.`,
+      tone: "positive",
+    });
   };
 
   return (
@@ -163,6 +190,52 @@ export default function SettingsPage() {
                   </button>
                 </div>
               </fieldset>
+
+              <fieldset className="field" style={{ border: "none", padding: 0, margin: 0 }}>
+                <legend style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)", marginBottom: 6 }}>
+                  Navigation bar position
+                </legend>
+                <div className="row">
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${navLayout === "horizontal" ? "btn-primary" : ""}`}
+                    onClick={() => applyNavLayout("horizontal")}
+                  >
+                    Horizontal (Default)
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${navLayout === "vertical" ? "btn-primary" : ""}`}
+                    onClick={() => applyNavLayout("vertical")}
+                  >
+                    Vertical (Left Panel)
+                  </button>
+                </div>
+              </fieldset>
+
+              {navLayout === "vertical" && (
+                <fieldset className="field" style={{ border: "none", padding: 0, margin: 0 }}>
+                  <legend style={{ fontSize: 12, fontWeight: 500, color: "var(--text-secondary)", marginBottom: 6 }}>
+                    Auto-minimize sidebar on cursor leave
+                  </legend>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${sidebarAutoMinimize ? "btn-primary" : ""}`}
+                      onClick={() => applySidebarAutoMinimize(true)}
+                    >
+                      On (Default)
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${!sidebarAutoMinimize ? "btn-primary" : ""}`}
+                      onClick={() => applySidebarAutoMinimize(false)}
+                    >
+                      Off
+                    </button>
+                  </div>
+                </fieldset>
+              )}
               <p className="small muted">
                 Preferences are stored in local browser storage only. No real portfolio data or API credentials are
                 stored client-side.

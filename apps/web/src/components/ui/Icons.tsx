@@ -303,6 +303,15 @@ export function IconClock(props: IconProps) {
   );
 }
 
+export function IconSparkles(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" />
+      <path d="M19 3v3M20.5 4.5h-3" />
+    </Base>
+  );
+}
+
 export function IconGitHub({ size = 16, ...props }: IconProps) {
   return (
     <svg

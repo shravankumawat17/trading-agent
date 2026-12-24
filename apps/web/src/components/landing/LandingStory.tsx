@@ -7,6 +7,7 @@ import {
   AnimeSvgChartDraw,
   BlurTextReveal,
   ClickSparkLayer,
+  MarketTickerMarquee,
   SplitTextReveal,
   SvgFlipCard,
 } from "@/components/motion/MotionPrimitives";
@@ -378,6 +379,189 @@ export function LandingStory() {
                     <span>No brokerage execution</span>
                   </div>
                 </div>
+              </div>
+            </div>
+          </section>
+
+          <MarketTickerMarquee />
+
+          {/* 1b. Royal Plum 4x2 Asset & Capability Grid (Upstox-inspired) */}
+          <section className="plum-options-band" aria-label="Supported asset classes and research capabilities">
+            <div className="plum-options-inner">
+              <div className="plum-options-head">
+                <h2 className="plum-options-title">
+                  One Research Desk. Multiple Indian Assets.
+                </h2>
+                <Link href="/research" className="plum-cta-dark">
+                  Start Research
+                  <IconArrowRight width={15} height={15} />
+                </Link>
+              </div>
+
+              <div className="plum-options-grid">
+                <Link href="/workspace" className="plum-option-card">
+                  <svg width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                    <rect x="8" y="14" width="32" height="24" rx="4" fill="#FFF1E6" stroke="#111827" strokeWidth="1.6" />
+                    <path d="M8 20h32" stroke="#111827" strokeWidth="1.6" />
+                    <circle cx="19" cy="30" r="4" fill="#F97316" fillOpacity="0.35" stroke="#111827" strokeWidth="1.5" />
+                    <circle cx="29" cy="30" r="4" fill="#542583" fillOpacity="0.25" stroke="#111827" strokeWidth="1.5" />
+                  </svg>
+                  <span className="plum-option-label">Mutual Funds</span>
+                </Link>
+
+                <Link href="/workspace" className="plum-option-card">
+                  <svg width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                    <rect x="7" y="10" width="34" height="26" rx="4" fill="#F0FDF4" stroke="#111827" strokeWidth="1.6" />
+                    <path d="M13 28l7-7 6 5 9-10" stroke="#059669" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                    <circle cx="35" cy="16" r="2.5" fill="#059669" />
+                  </svg>
+                  <span className="plum-option-label">Indian Equities</span>
+                </Link>
+
+                <Link href="/workspace" className="plum-option-card">
+                  <svg width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                    <rect x="9" y="12" width="30" height="24" rx="4" fill="#F5F0FA" stroke="#111827" strokeWidth="1.6" />
+                    <rect x="14" y="18" width="8" height="12" rx="1.5" fill="#542583" fillOpacity="0.35" stroke="#111827" strokeWidth="1.4" />
+                    <rect x="26" y="16" width="8" height="14" rx="1.5" fill="#7C3AED" fillOpacity="0.35" stroke="#111827" strokeWidth="1.4" />
+                  </svg>
+                  <span className="plum-option-label">ETFs &amp; Index</span>
+                </Link>
+
+                <Link href="/workspace" className="plum-option-card">
+                  <svg width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                    <path d="M12 31l6-12h12l6 12H12z" fill="#FEF3C7" stroke="#111827" strokeWidth="1.6" strokeLinejoin="round" />
+                    <path d="M18 19l3 12M30 19l-3 12" stroke="#D97706" strokeWidth="1.5" />
+                  </svg>
+                  <span className="plum-option-label">Gold &amp; Silver</span>
+                </Link>
+
+                <Link href="/research" className="plum-option-card">
+                  <svg width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                    <path d="M24 9l14 8v14l-14 8-14-8V17l14-8z" fill="#ECFEFF" stroke="#111827" strokeWidth="1.6" strokeLinejoin="round" />
+                    <path d="M24 25V9M24 25l14-8M24 25l-14-8" stroke="#0891B2" strokeWidth="1.5" />
+                  </svg>
+                  <span className="plum-option-label">Whole-Unit Sizing</span>
+                </Link>
+
+                <Link href="/research" className="plum-option-card">
+                  <svg width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                    <circle cx="24" cy="24" r="14" fill="#FEF9C3" stroke="#111827" strokeWidth="1.6" />
+                    <path d="M19 19h10M19 24h8M22 24c3 0 5 2 5 5l-6 5" stroke="#111827" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span className="plum-option-label">INR Budget Math</span>
+                </Link>
+
+                <Link href="/history" className="plum-option-card">
+                  <svg width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                    <rect x="11" y="10" width="26" height="28" rx="4" fill="#F3F4F6" stroke="#111827" strokeWidth="1.6" />
+                    <path d="M17 19h14M17 25h14M17 31h9" stroke="#542583" strokeWidth="1.8" strokeLinecap="round" />
+                  </svg>
+                  <span className="plum-option-label">Evidence &amp; Citations</span>
+                </Link>
+
+                <Link href="/portfolio" className="plum-option-card">
+                  <svg width="46" height="46" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                    <path d="M12 20l12-8 12 8v16H12V20z" fill="#E0F2FE" stroke="#111827" strokeWidth="1.6" strokeLinejoin="round" />
+                    <path d="M18 36V25h12v11" stroke="#0284C7" strokeWidth="1.6" />
+                  </svg>
+                  <span className="plum-option-label">Manual Ledger</span>
+                </Link>
+              </div>
+            </div>
+          </section>
+
+          {/* 1c. Three-Column Guardrails Band */}
+          <section className="guardrails-band" aria-label="Research guardrails">
+            <div className="guardrails-inner">
+              <div className="plum-options-head">
+                <h2 className="landing-h2" style={{ margin: 0 }}>
+                  Three Guardrails. Zero Guesswork.
+                </h2>
+                <Link href="/workspace" className="btn-landing-violet">
+                  Open Dashboard
+                  <IconArrowRight width={15} height={15} />
+                </Link>
+              </div>
+
+              <div className="guardrails-3col">
+                <div className="guardrail-col">
+                  <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+                    <circle cx="18" cy="18" r="14" fill="#F5F0FA" stroke="#542583" strokeWidth="1.6" />
+                    <path d="M18 11v7l4 3" stroke="#542583" strokeWidth="1.8" strokeLinecap="round" />
+                  </svg>
+                  <h3>Freshness &amp; Point-in-Time</h3>
+                  <p>
+                    Every quote and NAV carries an observation timestamp. Stale or missing feeds are
+                    flagged explicitly rather than silently interpolated.
+                  </p>
+                </div>
+
+                <div className="guardrail-col">
+                  <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+                    <rect x="6" y="7" width="24" height="22" rx="4" fill="#ECFEFF" stroke="#0891B2" strokeWidth="1.6" />
+                    <path d="M12 18l4 4 8-8" stroke="#0891B2" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <h3>Data Rights &amp; Custody</h3>
+                  <p>
+                    Private portfolio marks and API credentials stay on your local machine. Model
+                    calls enforce source usage rights before every step.
+                  </p>
+                </div>
+
+                <div className="guardrail-col">
+                  <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+                    <path d="M8 26l7-7 5 4 8-10" stroke="#059669" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                    <rect x="5" y="5" width="26" height="26" rx="5" stroke="#111827" strokeWidth="1.4" strokeOpacity="0.2" />
+                  </svg>
+                  <h3>Whole-Unit INR Sizing</h3>
+                  <p>
+                    Compute feasible whole shares, fee allowances, and residual cash for your exact
+                    capital—never fractional-share illusions.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* 1d. Research Principles 3-Card Showcase */}
+          <section className="principles-band" aria-label="Research principles">
+            <div className="principles-inner">
+              <div className="principles-head">
+                <h2 className="landing-h2" style={{ margin: 0 }}>
+                  Built for Clarity &amp; Discipline
+                </h2>
+                <p className="text-muted" style={{ margin: 0, fontSize: 14.5 }}>
+                  Evidence-backed Indian investment research without brokerage clutter
+                </p>
+              </div>
+
+              <div className="principles-grid">
+                <article className="principle-card">
+                  <div className="principle-quote-mark" aria-hidden="true">&ldquo;</div>
+                  <p className="principle-body">
+                    Observed market facts, calculated INR allocations, and model commentary are
+                    strictly separated—so every claim traces back to a dated artifact.
+                  </p>
+                  <div className="principle-foot">Evidence-First Verification</div>
+                </article>
+
+                <article className="principle-card">
+                  <div className="principle-quote-mark" aria-hidden="true">&ldquo;</div>
+                  <p className="principle-body">
+                    Excluded and data-limited instruments keep explicit disposition codes instead of
+                    disappearing, making near-misses and budget constraints transparent.
+                  </p>
+                  <div className="principle-foot">Deterministic Screening</div>
+                </article>
+
+                <article className="principle-card">
+                  <div className="principle-quote-mark" aria-hidden="true">&ldquo;</div>
+                  <p className="principle-body">
+                    Your external broker remains the only place orders are executed. RupeeLens
+                    tracks manual fills, cost basis, and dated marks in a private ledger.
+                  </p>
+                  <div className="principle-foot">Read-Only Execution Boundary</div>
+                </article>
               </div>
             </div>
           </section>
