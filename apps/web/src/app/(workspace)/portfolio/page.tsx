@@ -206,11 +206,13 @@ export default function PortfolioPage() {
                 ? "Live Upstox marks"
                 : mode === "demo"
                   ? "Synthetic golden mark"
-                  : valuation
-                    ? "PostgreSQL marks"
-                    : "Marks unavailable"
+                  : health?.persistence === "postgresql"
+                    ? "PostgreSQL marks (synthetic)"
+                    : valuation
+                      ? "Fixture API marks (synthetic)"
+                      : "Marks unavailable"
             }
-            tone={valuation?.synthetic === false ? "positive" : valuation ? "warning" : "neutral"}
+            tone={valuation?.synthetic === false ? "positive" : valuation ? "info" : "neutral"}
           />
           {mode !== "demo" && portfoliosList.length > 0 && (
             <select

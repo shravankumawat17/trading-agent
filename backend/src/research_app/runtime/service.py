@@ -1238,7 +1238,10 @@ class IntegratedService:
 
     def portfolio_summary(self, portfolio_id: str) -> PortfolioValuation:
         entries = self.portfolio_repo.timeline(owner_id=self.owner_id, portfolio_id=portfolio_id)
-        ledger = [e.entry for e in entries]
+        reversed_ids = {
+            e.entry.original_entry_id for e in entries if e.entry.kind == "reversal" and e.entry.original_entry_id
+        }
+        ledger = [e.entry for e in entries if e.entry.kind != "reversal" and e.id not in reversed_ids]
         live = self._data_provider() == "upstox"
         as_of = utc_now() if live else self.fixture_clock.now()
         if live and ledger:

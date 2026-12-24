@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import os
+import time
 from datetime import timedelta
 from decimal import Decimal
 from html import escape
@@ -9,7 +11,9 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from sqlalchemy import text
 
 from .contracts import (
     AssetSeries,
@@ -41,9 +45,10 @@ from .contracts import (
 )
 from .fixtures import FIXTURE_INSTRUMENTS, FixtureClock, FixtureData, FixtureModel, FixtureQuant
 from .ingestion.upstox_auth import UpstoxAuthError, UpstoxAuthManager, load_ignored_env_file
+from .observability import METRICS, configure_logging, correlation_context, log_event, request_id_var
 from .portfolio.calculations.ledger import value_portfolio_ledger
 from .portfolio.repository import IdempotencyConflictError
-from .runtime.market_data import auth_manager
+from .runtime.market_data import auth_manager, cache_stats
 from .runtime.service import IntegratedService
 
 ERRORS = {
@@ -82,6 +87,27 @@ def create_app(
         ),
         servers=[{"url": "/"}],
     )
+    api_logger = configure_logging()
+    cors_raw = (
+        os.getenv("CORS_ALLOWED_ORIGINS")
+        or "http://127.0.0.1:3001,http://localhost:3001,http://127.0.0.1:3000,http://localhost:3000"
+    )
+    allowed_origins = [o.strip() for o in cors_raw.split(",") if o.strip() and o.strip() != "*"]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Idempotency-Key",
+            "Last-Event-ID",
+            "X-Owner-Token",
+            "X-Request-ID",
+        ],
+        expose_headers=["X-Request-ID"],
+    )
 
     # In-memory fallback stores (used ONLY when DATABASE_URL is unset for G0 unit tests)
     clock = FixtureClock()
@@ -101,7 +127,9 @@ def create_app(
         return JSONResponse(
             status_code=exc.status_code,
             content=ErrorEnvelope(
-                code=f"HTTP_{exc.status_code}", message=str(exc.detail), request_id=str(uuid4())
+                code=f"HTTP_{exc.status_code}",
+                message=str(exc.detail),
+                request_id=request_id_var.get() or str(uuid4()),
             ).model_dump(mode="json"),
         )
 
@@ -112,7 +140,7 @@ def create_app(
             content=ErrorEnvelope(
                 code="INVALID_REQUEST",
                 message="Request did not match the contract",
-                request_id=str(uuid4()),
+                request_id=request_id_var.get() or str(uuid4()),
                 details={"fields": [{"path": str(e.get("loc")), "message": e.get("msg")} for e in exc.errors()]},
             ).model_dump(mode="json"),
         )
@@ -146,37 +174,60 @@ def create_app(
 
     @app.middleware("http")
     async def owner_access_boundary(request: Request, call_next):
-        configured_token = (os.getenv("APP_ACCESS_TOKEN") or "").strip()
-        remote_mode = _is_remote_deployment()
-        path = request.url.path
-        if path.startswith("/api/v1/"):
-            if remote_mode and not configured_token:
-                return JSONResponse(
-                    status_code=503,
-                    content=ErrorEnvelope(
-                        code="AUTH_MISCONFIGURED",
-                        message="Remote private deployment requires APP_ACCESS_TOKEN",
-                        request_id=str(uuid4()),
-                        details={"auth_mode": "fail-closed"},
-                    ).model_dump(mode="json"),
-                )
-            if configured_token and path != "/api/v1/auth/session":
-                bearer = request.headers.get("authorization", "")
-                bearer_token = bearer[7:].strip() if bearer.lower().startswith("bearer ") else ""
-                header_token = request.headers.get("x-owner-token", "").strip()
-                cookie_token = (request.cookies.get("rl_access_token") or "").strip()
-                supplied = bearer_token or header_token or cookie_token
-                if supplied != configured_token:
-                    return JSONResponse(
-                        status_code=401,
+        req_id = (request.headers.get("x-request-id") or "").strip() or str(uuid4())
+        t0 = time.perf_counter()
+        with correlation_context(request_id=req_id):
+            configured_token = (os.getenv("APP_ACCESS_TOKEN") or "").strip()
+            remote_mode = _is_remote_deployment()
+            path = request.url.path
+            if path.startswith("/api/v1/"):
+                if remote_mode and not configured_token:
+                    response = JSONResponse(
+                        status_code=503,
                         content=ErrorEnvelope(
-                            code="AUTH_REQUIRED",
-                            message="Owner access token required for private API routes",
-                            request_id=str(uuid4()),
-                            details={"auth_mode": "token-required"},
+                            code="AUTH_MISCONFIGURED",
+                            message="Remote private deployment requires APP_ACCESS_TOKEN",
+                            request_id=req_id,
+                            details={"auth_mode": "fail-closed"},
                         ).model_dump(mode="json"),
                     )
-        return await call_next(request)
+                    response.headers["X-Request-ID"] = req_id
+                    return response
+                if configured_token and path != "/api/v1/auth/session":
+                    bearer = request.headers.get("authorization", "")
+                    bearer_token = bearer[7:].strip() if bearer.lower().startswith("bearer ") else ""
+                    header_token = request.headers.get("x-owner-token", "").strip()
+                    cookie_token = (request.cookies.get("rl_access_token") or "").strip()
+                    supplied = bearer_token or header_token or cookie_token
+                    if supplied != configured_token:
+                        response = JSONResponse(
+                            status_code=401,
+                            content=ErrorEnvelope(
+                                code="AUTH_REQUIRED",
+                                message="Owner access token required for private API routes",
+                                request_id=req_id,
+                                details={"auth_mode": "token-required"},
+                            ).model_dump(mode="json"),
+                        )
+                        response.headers["X-Request-ID"] = req_id
+                        return response
+            response = await call_next(request)
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            METRICS.inc("http.requests")
+            METRICS.observe_ms("http.request.ms", elapsed_ms)
+            if response.status_code >= 500:
+                METRICS.inc("http.errors_5xx")
+            response.headers["X-Request-ID"] = req_id
+            log_event(
+                api_logger,
+                logging.INFO,
+                "http.request",
+                method=request.method,
+                path=path,
+                status_code=response.status_code,
+                duration_ms=round(elapsed_ms, 2),
+            )
+            return response
 
     @app.post("/api/v1/auth/session")
     def open_auth_session(request: Request, payload: dict[str, Any]):
@@ -231,6 +282,49 @@ def create_app(
             "auth_mode": "token-required" if configured_token else "owner-local-loopback",
             "auth_configured": bool(configured_token),
         }
+
+    @app.get("/ready")
+    def readiness():
+        db_ok = True
+        db_error: str | None = None
+        worker_info: dict[str, Any] = {"required": bool(pg_service), "status": "not_required"}
+        if pg_service:
+            try:
+                with pg_service.engine.connect() as conn:
+                    conn.execute(text("SELECT 1"))
+                    active_runs = conn.execute(
+                        text("SELECT COUNT(*) FROM research_runs WHERE status IN ('QUEUED', 'RUNNING')")
+                    ).scalar_one()
+                    running_tasks = conn.execute(
+                        text("SELECT COUNT(*) FROM run_tasks WHERE status = 'RUNNING'")
+                    ).scalar_one()
+                worker_info = {
+                    "required": True,
+                    "status": "active" if running_tasks > 0 else "idle",
+                    "active_runs": int(active_runs),
+                    "running_tasks": int(running_tasks),
+                }
+            except Exception as exc:  # noqa: BLE001
+                db_ok = False
+                db_error = str(exc)
+                worker_info = {"required": True, "status": "unknown"}
+
+        upstox_st = auth_mgr.status() if os.getenv("DATA_PROVIDER") == "upstox" else None
+        payload = {
+            "status": "ready" if db_ok else "degraded",
+            "api": "ok",
+            "database": "ok" if db_ok else f"error: {db_error}",
+            "worker": worker_info,
+            "provider": {
+                "name": os.getenv("DATA_PROVIDER", "synthetic"),
+                "upstox_status": upstox_st["status"] if upstox_st else None,
+            },
+            "cache": cache_stats(),
+            "metrics": METRICS.snapshot(),
+        }
+        if not db_ok:
+            return JSONResponse(status_code=503, content=payload)
+        return payload
 
     @app.post("/api/v1/sessions", response_model=Session, status_code=201, responses=ERRORS)
     def create_session(request: SessionCreate, idempotency_key: str = Header(alias="Idempotency-Key", min_length=1)):

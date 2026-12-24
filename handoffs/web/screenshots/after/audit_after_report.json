@@ -1,0 +1,165 @@
+{
+  "pages": [
+    {
+      "name": "01-landing-1440",
+      "url": "http://127.0.0.1:3001/",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "overflow_x": false,
+      "scroll_w": 1440,
+      "inner_w": 1440,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\after\\01-landing-1440.png"
+    },
+    {
+      "name": "02-landing-390",
+      "url": "http://127.0.0.1:3001/",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "overflow_x": false,
+      "scroll_w": 390,
+      "inner_w": 390,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\after\\02-landing-390.png"
+    },
+    {
+      "name": "03-landing-320",
+      "url": "http://127.0.0.1:3001/",
+      "viewport": {
+        "width": 320,
+        "height": 568
+      },
+      "overflow_x": false,
+      "scroll_w": 320,
+      "inner_w": 320,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\after\\03-landing-320.png"
+    },
+    {
+      "name": "04-workspace-1440",
+      "url": "http://127.0.0.1:3001/workspace",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "overflow_x": false,
+      "scroll_w": 1440,
+      "inner_w": 1440,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\after\\04-workspace-1440.png"
+    },
+    {
+      "name": "05-workspace-390",
+      "url": "http://127.0.0.1:3001/workspace",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "overflow_x": false,
+      "scroll_w": 390,
+      "inner_w": 390,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\after\\05-workspace-390.png"
+    },
+    {
+      "name": "06-workspace-320",
+      "url": "http://127.0.0.1:3001/workspace",
+      "viewport": {
+        "width": 320,
+        "height": 568
+      },
+      "overflow_x": false,
+      "scroll_w": 320,
+      "inner_w": 320,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\after\\06-workspace-320.png"
+    },
+    {
+      "name": "07-asset-1440",
+      "url": "http://127.0.0.1:3001/assets/eq%3ANSE%3AINE002A01018",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "overflow_x": false,
+      "scroll_w": 1440,
+      "inner_w": 1440,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\after\\07-asset-1440.png"
+    },
+    {
+      "name": "08-asset-390",
+      "url": "http://127.0.0.1:3001/assets/eq%3ANSE%3AINE002A01018",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "overflow_x": false,
+      "scroll_w": 390,
+      "inner_w": 390,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\after\\08-asset-390.png"
+    },
+    {
+      "name": "09-research-scan-1440",
+      "url": "http://127.0.0.1:3001/research",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "overflow_x": false,
+      "scroll_w": 1440,
+      "inner_w": 1440,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\after\\09-research-scan-1440.png"
+    },
+    {
+      "name": "10-research-scan-390",
+      "url": "http://127.0.0.1:3001/research",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "overflow_x": false,
+      "scroll_w": 390,
+      "inner_w": 390,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\after\\10-research-scan-390.png"
+    }
+  ],
+  "flows": {
+    "reduced_motion_landing": true,
+    "workspace_initial_no_demo_contradiction": true,
+    "workspace_initial_no_empty_portfolio_flash": true,
+    "workspace_settled_connected_upstox": true,
+    "ask_ai_preserves_company": true,
+    "mobile_criteria_before_submit": true,
+    "demo_scan_to_report": true,
+    "saved_session_report_discoverable": true,
+    "portfolio_golden_fixture": true
+  }
+}

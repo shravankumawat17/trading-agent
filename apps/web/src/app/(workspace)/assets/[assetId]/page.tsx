@@ -212,30 +212,6 @@ export default function AssetWorkspacePage() {
         </div>
       </div>
 
-      <div className="filter-pills" role="tablist" aria-label="Filter fixture universe by asset family">
-        {(
-          [
-            ["all", `All instruments (${watchlistLoading ? "…" : watchlistTotal.toLocaleString("en-IN")})`],
-            ["equity", "Equities"],
-            ["etf", "ETFs"],
-            ["open_end_fund", "Mutual Funds"],
-            ["commodity_etf", "Commodity ETF"],
-            ["commodity_fund", "Commodity FoF"],
-          ] as Array<["all" | AssetType, string]>
-        ).map(([val, label]) => (
-          <button
-            key={val}
-            type="button"
-            role="tab"
-            aria-selected={universeFilter === val}
-            className={`filter-pill ${universeFilter === val ? "active" : ""}`}
-            onClick={() => setUniverseFilter(val)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
       <div className="explorer-split">
         <div className="stack-lg">
           {isCommodityAsset(assetId) && (
@@ -514,6 +490,23 @@ export default function AssetWorkspacePage() {
             aria-label="Search instrument universe"
             style={{ minHeight: 32, fontSize: 12.5 }}
           />
+          <select
+            aria-label="Filter universe by asset category"
+            className="select"
+            style={{ height: 32, fontSize: 12.5 }}
+            value={universeFilter}
+            onChange={(e) => {
+              setUniverseFilter(e.target.value as "all" | AssetType);
+              setWatchlistPage(1);
+            }}
+          >
+            <option value="all">All categories ({watchlistLoading ? "…" : watchlistTotal.toLocaleString("en-IN")})</option>
+            <option value="equity">Equities</option>
+            <option value="etf">ETFs</option>
+            <option value="open_end_fund">Mutual Funds</option>
+            <option value="commodity_etf">Commodity ETF</option>
+            <option value="commodity_fund">Commodity FoF</option>
+          </select>
           <div className="stack" style={{ gap: 4 }}>
             {filteredUniverse.map((inst) => {
               const active = inst.instrument_id === assetId;

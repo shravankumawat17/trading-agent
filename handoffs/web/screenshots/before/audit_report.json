@@ -1,0 +1,219 @@
+{
+  "pages": [
+    {
+      "name": "01-landing-1440",
+      "url": "http://127.0.0.1:3001/",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "h1": "Clarity\u00a0before\u00a0every\u00a0rupee\u00a0you\u00a0invest\u00a0in\u00a0India.",
+      "overflow_x": false,
+      "scroll_w": 1440,
+      "inner_w": 1440,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\01-landing-1440.png"
+    },
+    {
+      "name": "02-landing-390",
+      "url": "http://127.0.0.1:3001/",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "h1": "Clarity\u00a0before\u00a0every\u00a0rupee\u00a0you\u00a0invest\u00a0in\u00a0India.",
+      "overflow_x": false,
+      "scroll_w": 390,
+      "inner_w": 390,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\02-landing-390.png"
+    },
+    {
+      "name": "03-workspace-1440",
+      "url": "http://127.0.0.1:3001/workspace",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "h1": "Indian Market & Research Overview",
+      "overflow_x": false,
+      "scroll_w": 1440,
+      "inner_w": 1440,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\03-workspace-1440.png"
+    },
+    {
+      "name": "04-workspace-390",
+      "url": "http://127.0.0.1:3001/workspace",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "h1": "Indian Market & Research Overview",
+      "overflow_x": false,
+      "scroll_w": 390,
+      "inner_w": 390,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\04-workspace-390.png"
+    },
+    {
+      "name": "05-research-quick-1440",
+      "url": "http://127.0.0.1:3001/research",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "h1": "What would you like to research?",
+      "overflow_x": false,
+      "scroll_w": 1440,
+      "inner_w": 1440,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\05-research-quick-1440.png"
+    },
+    {
+      "name": "06-research-scan-1440",
+      "url": "http://127.0.0.1:3001/research",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "h1": "What would you like to research?",
+      "overflow_x": false,
+      "scroll_w": 1440,
+      "inner_w": 1440,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\06-research-scan-1440.png"
+    },
+    {
+      "name": "07-research-scan-390",
+      "url": "http://127.0.0.1:3001/research",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "h1": "What would you like to research?",
+      "overflow_x": false,
+      "scroll_w": 390,
+      "inner_w": 390,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\07-research-scan-390.png"
+    },
+    {
+      "name": "08-asset-1440",
+      "url": "http://127.0.0.1:3001/assets/eq%3ANSE%3AINE002A01018",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "h1": "eq:NSE:INE002A01018",
+      "overflow_x": false,
+      "scroll_w": 1440,
+      "inner_w": 1440,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\08-asset-1440.png"
+    },
+    {
+      "name": "09-asset-390",
+      "url": "http://127.0.0.1:3001/assets/eq%3ANSE%3AINE002A01018",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "h1": "RELIANCE INDUSTRIES LTD",
+      "overflow_x": false,
+      "scroll_w": 390,
+      "inner_w": 390,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\09-asset-390.png"
+    },
+    {
+      "name": "10-portfolio-1440",
+      "url": "http://127.0.0.1:3001/portfolio",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "h1": "Portfolio Ledger",
+      "overflow_x": false,
+      "scroll_w": 1440,
+      "inner_w": 1440,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\10-portfolio-1440.png"
+    },
+    {
+      "name": "11-portfolio-390",
+      "url": "http://127.0.0.1:3001/portfolio",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "h1": "Portfolio Ledger",
+      "overflow_x": false,
+      "scroll_w": 390,
+      "inner_w": 390,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\11-portfolio-390.png"
+    },
+    {
+      "name": "12-history-1440",
+      "url": "http://127.0.0.1:3001/history",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "h1": "Session History",
+      "overflow_x": false,
+      "scroll_w": 1440,
+      "inner_w": 1440,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\12-history-1440.png"
+    },
+    {
+      "name": "13-settings-1440",
+      "url": "http://127.0.0.1:3001/settings",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "h1": "Settings & Methodology",
+      "overflow_x": false,
+      "scroll_w": 1440,
+      "inner_w": 1440,
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "screenshot": "C:\\projects\\stock predictor\\handoffs\\web\\screenshots\\before\\13-settings-1440.png"
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "failed_requests": [],
+  "workspace_initial_vs_settled": {
+    "initial": "Skip to main content\n\u20b9L\nRupeeLens\nIndian Equity Research\nNew AI Research\nWORKSPACE\nMarket Overview\nMarket Explorer\nAI Research\nPortfolio\nHistory\nSettings\nRECENT SESSIONS\n\nNo saved sessions yet\n\nLanding Story\nConnecting\u2026\nChecking local backend and data provider status.\nMarket Overview\nConnecting\u2026\nResearch\nIndian Market & Research Overview\n\nOffline Demo mode active. Switch to Live API in Settings to connect to PostgreSQL.\n\nPortfolio\nAsk AI Research\nIndian Stock Market Watchlist\n\nLoading supported ",
+    "settled": "Skip to main content\n\u20b9L\nRupeeLens\nIndian Equity Research\nNew AI Research\nWORKSPACE\nMarket Overview\nMarket Explorer\nAI Research\nPortfolio\nHistory\nSettings\nRECENT SESSIONS\n\nNo saved sessions yet\n\nLanding Story\nLive Research Engine\nConnected to local storage and market feed. Configure in Settings.\nMarket Overview\nConnected \u00b7 Upstox\nResearch\nIndian Market & Research Overview\n\nConnected to local PostgreSQL \u00b7 Upstox (connected)\n\nPortfolio\nAsk AI Research\nIndian Stock Market Watchlist\n\nLoading supporte"
+  }
+}

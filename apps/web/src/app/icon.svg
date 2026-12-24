@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>RupeeLens</title>
+  <rect width="64" height="64" rx="16" fill="#0d0b18"/>
+  <rect x="3" y="3" width="58" height="58" rx="13" stroke="#7c3aed" stroke-opacity="0.45" stroke-width="2"/>
+  <text x="32" y="42" text-anchor="middle" fill="#ffffff" font-family="system-ui, -apple-system, sans-serif" font-size="26" font-weight="700" letter-spacing="-1">₹L</text>
+</svg>

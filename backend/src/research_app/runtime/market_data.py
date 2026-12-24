@@ -20,6 +20,7 @@ from research_app.ingestion.pipeline import DataPipeline
 from research_app.ingestion.rights import UPSTOX_POLICY
 from research_app.ingestion.upstox import UpstoxAdapter
 from research_app.ingestion.upstox_auth import UpstoxAuthManager, load_ignored_env_file
+from research_app.observability import METRICS
 from research_app.screening.engine import DEFAULT_BUY_FEE_INR
 
 _CATALOG_CACHE: tuple[float, list] | None = None
@@ -55,6 +56,26 @@ def clear_catalog_cache() -> None:
     global _CATALOG_CACHE
     _CATALOG_CACHE = None
     _QUOTE_CACHE.clear()
+
+
+def cache_stats() -> dict[str, Any]:
+    """Return process-local TTL cache status for readiness and observability."""
+    now_mono = time.monotonic()
+    catalog_valid = _CATALOG_CACHE is not None and (now_mono - _CATALOG_CACHE[0]) < _CATALOG_TTL_SECONDS
+    quote_valid = sum(1 for ts, _ in _QUOTE_CACHE.values() if (now_mono - ts) < _QUOTE_TTL_SECONDS)
+    return {
+        "backend": "in_process_ttl",
+        "catalog": {
+            "cached": catalog_valid,
+            "count": len(_CATALOG_CACHE[1]) if _CATALOG_CACHE is not None else 0,
+            "ttl_seconds": _CATALOG_TTL_SECONDS,
+        },
+        "quotes": {
+            "cached_valid": quote_valid,
+            "total_entries": len(_QUOTE_CACHE),
+            "ttl_seconds": _QUOTE_TTL_SECONDS,
+        },
+    }
 
 
 def auth_manager() -> UpstoxAuthManager:
@@ -278,7 +299,9 @@ async def market_catalog(adapter):
     use_cache = isinstance(adapter, UpstoxAdapter)
     now_mono = time.monotonic()
     if use_cache and _CATALOG_CACHE is not None and now_mono - _CATALOG_CACHE[0] < _CATALOG_TTL_SECONDS:
+        METRICS.inc("cache.catalog.hit")
         return _CATALOG_CACHE[1]
+    METRICS.inc("cache.catalog.miss")
     result = await adapter.instruments(datetime.now(UTC))
     if result.status not in {DataStatus.OK, DataStatus.PARTIAL} or not result.instruments:
         raise ValueError(f"Upstox instrument catalog unavailable: {result.error or result.status.value}")
@@ -364,8 +387,10 @@ def live_quotes_with_observations(instrument_ids: list[str]) -> tuple[dict[str, 
     for iid in instrument_ids:
         cached = _QUOTE_CACHE.get(iid)
         if cached is not None and now_mono - cached[0] < _QUOTE_TTL_SECONDS:
+            METRICS.inc("cache.quote.hit")
             result_map[iid] = cached[1]
         else:
+            METRICS.inc("cache.quote.miss")
             missing_ids.append(iid)
 
     observations_out: list = []

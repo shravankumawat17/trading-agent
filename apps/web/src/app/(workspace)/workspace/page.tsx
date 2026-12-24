@@ -137,19 +137,19 @@ export default function WorkspaceOverviewPage() {
     <div className="stack-lg">
       <div className="page-header">
         <div className="page-header-copy">
-          <h1>Indian Market &amp; Research Overview</h1>
+          <h1>Market &amp; Research Overview</h1>
           <p className="small muted">
             {connectionState === "checking"
               ? "Checking backend and data provider connection…"
               : connectionState === "connected_live"
-                ? `Connected to local PostgreSQL · ${isUpstox ? "Upstox (connected)" : "Local synthetic catalog"}`
+                ? `Local PostgreSQL · ${isUpstox ? "Upstox live feed connected" : "Synthetic catalog"}`
                 : connectionState === "auth_required"
-                  ? `Connected to local PostgreSQL · Upstox authorization required (${health?.upstox_status ?? "check"})`
+                  ? `Local PostgreSQL · Upstox authorization required (${health?.upstox_status ?? "check"})`
                   : connectionState === "connected_fixture"
-                    ? "Connected to local Fixture API · Synthetic catalog active."
+                    ? "Local Fixture API · Synthetic catalog active"
                     : connectionState === "unavailable"
-                      ? "Backend API unavailable. Retry connection or switch to Demo mode in Settings."
-                      : "Confirmed Demo mode active (synthetic fixtures). Switch to Live API in Settings."}
+                      ? "Backend API unavailable. Retry or switch to Demo in Settings."
+                      : "Demo mode active (synthetic fixtures)."}
           </p>
         </div>
         <div className="page-actions">
@@ -159,27 +159,25 @@ export default function WorkspaceOverviewPage() {
           </Link>
           <Link href="/research" className="btn btn-sm btn-primary">
             <IconMessage size={14} />
-            <span>Ask AI Research</span>
+            <span>Start Research</span>
           </Link>
         </div>
       </div>
 
-      {/* Live Indian Market Watchlist — FIRST on desktop and mobile so search & results appear in the first viewport */}
+      {/* Market Watchlist — primary discovery surface */}
       <section className="card stack" aria-labelledby="universe-heading">
-        <div className="row-between">
+        <div className="row-between" style={{ gap: 12, flexWrap: "wrap" }}>
           <div>
-            <h2 id="universe-heading">Indian Stock Market Watchlist</h2>
+            <h2 id="universe-heading">Market Watchlist</h2>
             <p className="small muted">
               {instrumentsLoading
-                ? "Loading supported NSE & BSE instruments…"
+                ? "Loading supported instruments…"
                 : isUpstox
-                  ? searchQuery.trim() || exchangeFilter !== "all" || familyFilter !== "all"
-                    ? `Showing ${total === 0 ? 0 : startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, total)} of ${total.toLocaleString("en-IN")} matching instruments.`
-                    : `Showing ${total === 0 ? 0 : startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, total)} of ${total.toLocaleString("en-IN")} supported NSE & BSE cash equities and ETFs.`
-                  : "Select an instrument to inspect OHLC candlesticks, mutual fund NAV curves, metrics, and provenance."}
+                  ? `Showing ${total === 0 ? 0 : startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, total)} of ${total.toLocaleString("en-IN")} NSE & BSE equities and ETFs.`
+                  : `Showing ${total === 0 ? 0 : startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, total)} of ${total.toLocaleString("en-IN")} instruments across equities, ETFs, mutual funds, and commodities.`}
             </p>
           </div>
-          <div className="row" style={{ gap: 10 }}>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
             <div style={{ position: "relative" }}>
               <IconSearch
                 size={14}
@@ -193,14 +191,47 @@ export default function WorkspaceOverviewPage() {
                   setSearchQuery(e.target.value);
                   setPage(1);
                 }}
-                placeholder="Search TCS, RELIANCE, ISIN…"
+                placeholder="Search symbol, name, or ISIN…"
                 aria-label="Search instruments"
-                style={{ paddingLeft: 30, width: 240, minHeight: 34 }}
+                style={{ paddingLeft: 30, width: 220, minHeight: 34 }}
               />
             </div>
+            <select
+              aria-label="Filter by asset category"
+              className="select"
+              style={{ width: "auto", minWidth: 148, height: 34, fontSize: 12.5 }}
+              value={familyFilter}
+              onChange={(e) => {
+                setFamilyFilter(e.target.value as "all" | AssetType);
+                setPage(1);
+              }}
+            >
+              <option value="all">All categories</option>
+              <option value="equity">Indian Equity</option>
+              <option value="etf">ETF</option>
+              <option value="open_end_fund">Mutual Fund</option>
+              <option value="commodity_etf">Commodity ETF</option>
+              <option value="commodity_fund">Commodity Fund (FoF)</option>
+            </select>
+            {isUpstox && (
+              <select
+                aria-label="Filter by exchange"
+                className="select"
+                style={{ width: "auto", minWidth: 112, height: 34, fontSize: 12.5 }}
+                value={exchangeFilter}
+                onChange={(e) => {
+                  setExchangeFilter(e.target.value as "all" | "NSE" | "BSE");
+                  setPage(1);
+                }}
+              >
+                <option value="all">All Exchanges</option>
+                <option value="NSE">NSE</option>
+                <option value="BSE">BSE</option>
+              </select>
+            )}
             {filtered.length > 0 && (
-              <Link href={explorerHref} className="small" style={{ fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 4 }}>
-                <span>Open Chart Explorer</span>
+              <Link href={explorerHref} className="btn btn-sm btn-ghost" style={{ color: "var(--accent)" }}>
+                <span>Chart Explorer</span>
                 <IconArrowUpRight size={14} />
               </Link>
             )}
@@ -213,71 +244,6 @@ export default function WorkspaceOverviewPage() {
             <span>{instrumentsError}</span>
           </div>
         )}
-
-        <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
-          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-            <div className="filter-pills" role="tablist" aria-label="Filter universe by asset type">
-              {(
-                [
-                  ["all", "All"],
-                  ["equity", "Equities"],
-                  ["etf", "ETFs"],
-                ] as Array<["all" | AssetType, string]>
-              ).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  role="tab"
-                  aria-selected={familyFilter === val}
-                  className={`filter-pill ${familyFilter === val ? "active" : ""}`}
-                  onClick={() => {
-                    setFamilyFilter(val);
-                    setPage(1);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <select
-              aria-label="More asset categories"
-              className="select"
-              style={{ width: "auto", minWidth: 138, height: 32, fontSize: 12.5 }}
-              value={familyFilter}
-              onChange={(e) => {
-                setFamilyFilter(e.target.value as "all" | AssetType);
-                setPage(1);
-              }}
-            >
-              <option value="all">All categories</option>
-              <option value="equity">Indian Equity</option>
-              <option value="etf">ETF</option>
-              <option value="open_end_fund">Mutual Fund (Demo)</option>
-              <option value="commodity_etf">Commodity ETF</option>
-              <option value="commodity_fund">Commodity FoF (Demo)</option>
-            </select>
-          </div>
-
-          {isUpstox && (
-            <div className="filter-pills" role="tablist" aria-label="Filter by exchange">
-              {(["all", "NSE", "BSE"] as const).map((ex) => (
-                <button
-                  key={ex}
-                  type="button"
-                  role="tab"
-                  aria-selected={exchangeFilter === ex}
-                  className={`filter-pill ${exchangeFilter === ex ? "active" : ""}`}
-                  onClick={() => {
-                    setExchangeFilter(ex);
-                    setPage(1);
-                  }}
-                >
-                  {ex === "all" ? "All Exchanges" : ex}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
 
         <AutoAnimateList className="table-wrap watchlist-desktop-table">
           <table>
@@ -371,8 +337,9 @@ export default function WorkspaceOverviewPage() {
                                 ? "var(--neg-fg)"
                                 : "var(--text-muted)",
                         }}
+                        title={!inst.change_label || inst.change_label === "—" ? "Day change unavailable for this feed" : undefined}
                       >
-                        {inst.change_label && inst.change_label !== "—" ? inst.change_label : "Unavailable"}
+                        {inst.change_label && inst.change_label !== "—" ? inst.change_label : "—"}
                       </td>
                       <td>
                         <Badge label={statusLabel} tone={statusTone} />
@@ -522,16 +489,20 @@ export default function WorkspaceOverviewPage() {
                       ? "Demo Sample"
                       : valuation && !valuation.synthetic
                         ? "Live Marks"
-                        : entryCount === 0
-                          ? "Empty"
-                          : "Unavailable"
+                        : valuation?.synthetic
+                          ? "Synthetic Marks"
+                          : entryCount === 0
+                            ? "Empty"
+                            : "Unavailable"
               }
               tone={
                 connectionState === "checking" || portfolioLoading
                   ? "neutral"
                   : valuation && !valuation.synthetic
                     ? "positive"
-                    : "neutral"
+                    : valuation?.synthetic
+                      ? "info"
+                      : "neutral"
               }
             />
           </div>

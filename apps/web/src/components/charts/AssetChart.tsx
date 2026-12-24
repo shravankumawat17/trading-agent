@@ -1,90 +1,330 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import {
+  AreaSeries,
+  CandlestickSeries,
+  ColorType,
+  HistogramSeries,
+  LineSeries,
+  type IChartApi,
+  type UTCTimestamp,
+  createChart,
+} from "lightweight-charts";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AssetSeries } from "@/api/client-wrapper/types";
 import { formatInr, formatShortDate, formatTimestamp } from "@/lib/format";
 
+type ChartStyle = "candles" | "line";
+
+function toUtcSeconds(iso: string): UTCTimestamp | null {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  return Math.floor(ms / 1000) as UTCTimestamp;
+}
+
 export function AssetChart({ series }: { series: AssetSeries }) {
-  const [rangeLimit, setRangeLimit] = useState<number>(0); // 0 = all
+  const isNav = series.series_type === "nav";
+  const [chartStyle, setChartStyle] = useState<ChartStyle>("candles");
+  const [rangeLimit, setRangeLimit] = useState<number>(0);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const [isCompact, setIsCompact] = useState<boolean>(false);
+  const [showTable, setShowTable] = useState<boolean>(false);
+  const [isDark, setIsDark] = useState<boolean>(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const rawPoints = useMemo(() => {
+    if (isNav) {
+      return (series.nav ?? [])
+        .map((p) => ({
+          timestamp: p.timestamp,
+          time: toUtcSeconds(p.timestamp),
+          nav: Number(p.nav),
+        }))
+        .filter((p): p is { timestamp: string; time: UTCTimestamp; nav: number } => p.time !== null && Number.isFinite(p.nav))
+        .sort((a, b) => a.time - b.time);
+    }
+    return (series.candles ?? [])
+      .map((c) => ({
+        timestamp: c.timestamp,
+        time: toUtcSeconds(c.timestamp),
+        open: Number(c.open),
+        high: Number(c.high),
+        low: Number(c.low),
+        close: Number(c.close),
+        volume: c.volume != null ? Number(c.volume) : null,
+      }))
+      .filter(
+        (c): c is { timestamp: string; time: UTCTimestamp; open: number; high: number; low: number; close: number; volume: number | null } =>
+          c.time !== null &&
+          Number.isFinite(c.open) &&
+          Number.isFinite(c.high) &&
+          Number.isFinite(c.low) &&
+          Number.isFinite(c.close),
+      )
+      .sort((a, b) => a.time - b.time);
+  }, [isNav, series.candles, series.nav]);
+
+  // Deduplicate identical timestamps (keep latest) to satisfy Lightweight Charts ascending unique time invariant
+  const uniquePoints = useMemo(() => {
+    const map = new Map<number, (typeof rawPoints)[number]>();
+    for (const pt of rawPoints) {
+      map.set(pt.time, pt);
+    }
+    return Array.from(map.values());
+  }, [rawPoints]);
+
+  const visiblePoints = useMemo(
+    () => (rangeLimit > 0 ? uniquePoints.slice(-rangeLimit) : uniquePoints),
+    [rangeLimit, uniquePoints],
+  );
 
   useEffect(() => {
-    const update = () => setIsCompact(window.innerWidth < 600);
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
+    const checkTheme = () => {
+      setIsDark(document.documentElement.getAttribute("data-theme") === "dark");
+    };
+    checkTheme();
+    const observer = new MutationObserver(checkTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => observer.disconnect();
   }, []);
 
-  const width = isCompact ? 360 : 720;
-  const height = isCompact
-    ? series.series_type === "candles"
-      ? 268
-      : 228
-    : series.series_type === "candles"
-      ? 290
-      : 250;
-  const pad = {
-    top: 18,
-    right: isCompact ? 10 : 20,
-    bottom: 36,
-    left: isCompact ? 54 : 68,
-  };
-  const plotW = width - pad.left - pad.right;
-  const plotH =
-    series.series_type === "candles"
-      ? isCompact
-        ? 162
-        : 178
-      : height - pad.top - pad.bottom;
-  const volTop = pad.top + plotH + 14;
-  const volH = isCompact ? 36 : 42;
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || visiblePoints.length === 0) return;
 
-  if (series.series_type === "nav") {
-    const allPoints = series.nav ?? [];
-    const points = rangeLimit > 0 ? allPoints.slice(-rangeLimit) : allPoints;
-    if (points.length === 0) {
-      return (
-        <div className="banner banner-info">
-          <strong>No NAV observations available</strong>
-          <span>Mutual fund and commodity fund series render NAV only and never fabricate OHLC candles.</span>
-        </div>
-      );
+    const chartHeight = window.innerWidth < 600 ? 250 : 330;
+    const textColor = isDark ? "#a9aec2" : "#524e6b";
+    const gridColor = isDark ? "rgba(255, 255, 255, 0.06)" : "rgba(13, 11, 24, 0.06)";
+    const borderColor = isDark ? "#232536" : "#e2dff0";
+    const upColor = isDark ? "#34d399" : "#057a55";
+    const downColor = isDark ? "#fb7185" : "#be123c";
+    const accentColor = isDark ? "#8b5cf6" : "#7c3aed";
+
+    let chart: IChartApi | null = null;
+    try {
+      chart = createChart(el, {
+        width: el.clientWidth || 640,
+        height: chartHeight,
+        layout: {
+          background: { type: ColorType.Solid, color: "transparent" },
+          textColor,
+          fontFamily: "var(--font-sans-family), system-ui, sans-serif",
+          fontSize: 11,
+          attributionLogo: false,
+        },
+        grid: {
+          vertLines: { color: gridColor },
+          horzLines: { color: gridColor },
+        },
+        rightPriceScale: {
+          borderColor,
+          scaleMargins: { top: 0.1, bottom: isNav ? 0.1 : 0.24 },
+        },
+        timeScale: {
+          borderColor,
+          timeVisible: false,
+          rightOffset: 2,
+          fixLeftEdge: true,
+          fixRightEdge: true,
+        },
+        crosshair: {
+          vertLine: { labelVisible: true },
+          horzLine: { labelVisible: true },
+        },
+        localization: {
+          priceFormatter: (price: number) => `₹${price.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+        },
+      });
+
+      const timeToIndex = new Map<number, number>();
+      for (const [idx, pt] of visiblePoints.entries()) {
+        timeToIndex.set(pt.time, idx);
+      }
+
+      if (isNav) {
+        const area = chart.addSeries(AreaSeries, {
+          lineColor: accentColor,
+          topColor: isDark ? "rgba(139, 92, 246, 0.28)" : "rgba(124, 58, 237, 0.20)",
+          bottomColor: "rgba(124, 58, 237, 0.01)",
+          lineWidth: 2,
+        });
+        area.setData(
+          visiblePoints.map((pt) => ({
+            time: pt.time,
+            value: "nav" in pt ? pt.nav : 0,
+          })),
+        );
+      } else {
+        const candlePts = visiblePoints as Array<{
+          timestamp: string;
+          time: UTCTimestamp;
+          open: number;
+          high: number;
+          low: number;
+          close: number;
+          volume: number | null;
+        }>;
+
+        if (chartStyle === "candles") {
+          const candles = chart.addSeries(CandlestickSeries, {
+            upColor,
+            downColor,
+            wickUpColor: upColor,
+            wickDownColor: downColor,
+            borderUpColor: upColor,
+            borderDownColor: downColor,
+          });
+          candles.setData(
+            candlePts.map((c) => ({
+              time: c.time,
+              open: c.open,
+              high: c.high,
+              low: c.low,
+              close: c.close,
+            })),
+          );
+        } else {
+          const line = chart.addSeries(LineSeries, {
+            color: accentColor,
+            lineWidth: 2,
+          });
+          line.setData(
+            candlePts.map((c) => ({
+              time: c.time,
+              value: c.close,
+            })),
+          );
+        }
+
+        const hasVolume = candlePts.some((c) => c.volume !== null && c.volume > 0);
+        if (hasVolume) {
+          const vol = chart.addSeries(HistogramSeries, {
+            priceFormat: { type: "volume" },
+            priceScaleId: "volume",
+          });
+          chart.priceScale("volume").applyOptions({
+            scaleMargins: { top: 0.8, bottom: 0 },
+          });
+          vol.setData(
+            candlePts.map((c) => ({
+              time: c.time,
+              value: c.volume ?? 0,
+              color: c.close >= c.open
+                ? isDark ? "rgba(52, 211, 153, 0.35)" : "rgba(5, 122, 85, 0.28)"
+                : isDark ? "rgba(251, 113, 133, 0.35)" : "rgba(190, 18, 60, 0.28)",
+            })),
+          );
+        }
+      }
+
+      chart.timeScale().fitContent();
+
+      chart.subscribeCrosshairMove((param) => {
+        if (!param.time || typeof param.time !== "number") {
+          setHoverIdx(null);
+          return;
+        }
+        const idx = timeToIndex.get(param.time);
+        setHoverIdx(idx !== undefined ? idx : null);
+      });
+
+      const resizeObs = new ResizeObserver((entries) => {
+        const rect = entries[0]?.contentRect;
+        if (rect && rect.width > 0 && chart) {
+          chart.applyOptions({
+            width: Math.floor(rect.width),
+            height: window.innerWidth < 600 ? 250 : 330,
+          });
+        }
+      });
+      resizeObs.observe(el);
+
+      return () => {
+        resizeObs.disconnect();
+        chart?.remove();
+      };
+    } catch {
+      return undefined;
     }
+  }, [chartStyle, isDark, isNav, visiblePoints]);
 
-    const values = points.map((p) => Number(p.nav));
-    const min = Math.min(...values);
-    const max = Math.max(...values);
-    const span = Math.max(max - min, 1);
-    const xFor = (i: number) => pad.left + (points.length === 1 ? plotW / 2 : (i / (points.length - 1)) * plotW);
-    const yFor = (v: number) => pad.top + plotH - ((v - min) / span) * plotH;
-    const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"} ${xFor(i)} ${yFor(Number(p.nav))}`).join(" ");
-    const areaPath = `${linePath} L ${xFor(points.length - 1)} ${pad.top + plotH} L ${xFor(0)} ${pad.top + plotH} Z`;
-    const activePoint = hoverIdx !== null && points[hoverIdx] ? points[hoverIdx] : points[points.length - 1];
-
+  if (visiblePoints.length === 0) {
     return (
-      <div className="stack">
-        <div className="row-between">
-          <div className="row" style={{ gap: 10 }}>
-            <span className="small muted">NAV series (line/area · never OHLC)</span>
-            <span className="small tabular" style={{ fontWeight: 600 }}>
-              {formatShortDate(activePoint.timestamp)}: {formatInr(activePoint.nav)}
+      <div className="banner banner-info">
+        <strong>{isNav ? "No NAV observations available" : "No OHLC observations available"}</strong>
+        <span>
+          {isNav
+            ? "Mutual fund and commodity fund series render NAV only and never fabricate OHLC candles."
+            : "Missing intervals are kept explicit rather than zero-filled."}
+        </span>
+      </div>
+    );
+  }
+
+  const activePoint =
+    hoverIdx !== null && visiblePoints[hoverIdx]
+      ? visiblePoints[hoverIdx]
+      : visiblePoints[visiblePoints.length - 1];
+
+  const rangeOptions =
+    uniquePoints.length > 10
+      ? [
+          { label: "All", val: 0 },
+          { label: "90D", val: 90 },
+          { label: "30D", val: 30 },
+          { label: "10D", val: 10 },
+        ]
+      : [
+          { label: "All", val: 0 },
+          { label: "3 bars", val: 3 },
+          { label: "2 bars", val: 2 },
+        ];
+
+  return (
+    <div className="stack">
+      <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
+        {isNav && "nav" in activePoint ? (
+          <div className="row small tabular" style={{ gap: 10, flexWrap: "wrap" }}>
+            <span style={{ fontWeight: 600 }}>{formatShortDate(activePoint.timestamp)}</span>
+            <span>NAV: {formatInr(activePoint.nav)}</span>
+            <span className="muted">Published NAV line (never OHLC)</span>
+          </div>
+        ) : "open" in activePoint ? (
+          <div className="row small tabular" style={{ gap: 10, flexWrap: "wrap" }}>
+            <span style={{ fontWeight: 600 }}>{formatShortDate(activePoint.timestamp)}</span>
+            <span>O {formatInr(activePoint.open)}</span>
+            <span>H {formatInr(activePoint.high)}</span>
+            <span>L {formatInr(activePoint.low)}</span>
+            <span>C {formatInr(activePoint.close)}</span>
+            <span className="muted">
+              Vol {activePoint.volume != null ? activePoint.volume.toLocaleString("en-IN") : "—"}
             </span>
           </div>
+        ) : null}
+
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          {!isNav && (
+            <div className="filter-pills">
+              <button
+                type="button"
+                className={`filter-pill ${chartStyle === "candles" ? "active" : ""}`}
+                style={{ padding: "3px 10px", fontSize: 11.5 }}
+                onClick={() => setChartStyle("candles")}
+              >
+                Candles
+              </button>
+              <button
+                type="button"
+                className={`filter-pill ${chartStyle === "line" ? "active" : ""}`}
+                style={{ padding: "3px 10px", fontSize: 11.5 }}
+                onClick={() => setChartStyle("line")}
+              >
+                Line
+              </button>
+            </div>
+          )}
+
           <div className="filter-pills">
-            {(allPoints.length > 10
-              ? [
-                  { label: "All", val: 0 },
-                  { label: "90 bars", val: 90 },
-                  { label: "30 bars", val: 30 },
-                  { label: "10 bars", val: 10 },
-                ]
-              : [
-                  { label: "All", val: 0 },
-                  { label: "3 bars", val: 3 },
-                  { label: "2 bars", val: 2 },
-                ]
-            ).map((opt) => (
+            {rangeOptions.map((opt) => (
               <button
                 key={opt.label}
                 type="button"
@@ -100,298 +340,81 @@ export function AssetChart({ series }: { series: AssetSeries }) {
             ))}
           </div>
         </div>
+      </div>
 
-        <div className="chart-frame">
-          <svg
-            viewBox={`0 0 ${width} ${height}`}
-            className="chart-svg"
-            role="img"
-            aria-label={`NAV history chart for ${series.instrument_id}`}
-            onMouseLeave={() => setHoverIdx(null)}
-          >
-            <defs>
-              <linearGradient id={`nav-grad-${series.instrument_id}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.22" />
-                <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.01" />
-              </linearGradient>
-            </defs>
-            {[min, min + span / 2, max].map((tick) => (
-              <g key={tick}>
-                <line
-                  x1={pad.left}
-                  y1={yFor(tick)}
-                  x2={width - pad.right}
-                  y2={yFor(tick)}
-                  stroke="var(--border)"
-                  strokeDasharray="3 3"
-                />
-                <text x={pad.left - 10} y={yFor(tick) + 4} textAnchor="end" fontSize="11" fill="var(--text-muted)">
-                  {tick.toFixed(2)}
-                </text>
-              </g>
-            ))}
-            <line
-              x1={pad.left}
-              y1={pad.top + plotH}
-              x2={width - pad.right}
-              y2={pad.top + plotH}
-              stroke="var(--border-strong)"
-            />
-            <path d={areaPath} fill={`url(#nav-grad-${series.instrument_id})`} />
-            <path d={linePath} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinejoin="round" />
-            {hoverIdx !== null && points[hoverIdx] && (
-              <line
-                x1={xFor(hoverIdx)}
-                y1={pad.top}
-                x2={xFor(hoverIdx)}
-                y2={pad.top + plotH}
-                stroke="var(--border-strong)"
-                strokeDasharray="4 4"
-              />
-            )}
-            {points.map((p, i) => (
-              // biome-ignore lint/a11y/useSemanticElements: SVG chart datum supports hover/focus crosshair
-              <g
-                key={p.timestamp}
-                style={{ cursor: "crosshair" }}
-                onMouseEnter={() => setHoverIdx(i)}
-                onFocus={() => setHoverIdx(i)}
-                role="button"
-                tabIndex={0}
-                aria-label={`${formatTimestamp(p.timestamp)}: NAV ${formatInr(p.nav)}`}
-              >
-                <circle cx={xFor(i)} cy={yFor(Number(p.nav))} r={hoverIdx === i ? 6 : 4} fill="var(--accent)" stroke="var(--bg-surface)" strokeWidth="1.5" />
-                <text x={xFor(i)} y={height - 12} textAnchor="middle" fontSize="11" fill="var(--text-muted)">
-                  {formatShortDate(p.timestamp)}
-                </text>
-              </g>
-            ))}
-          </svg>
-        </div>
+      <div
+        ref={containerRef}
+        className="chart-frame"
+        style={{ width: "100%", minHeight: 250, padding: 6 }}
+        role="img"
+        aria-label={`${isNav ? "NAV history" : "Price and volume"} chart for ${series.instrument_id} (${visiblePoints.length} observations)`}
+      />
 
-        <div className="table-wrap">
+      <div className="row-between small muted" style={{ flexWrap: "wrap", gap: 8 }}>
+        <span>
+          Currency: INR · {series.synthetic ? "Synthetic fixture history" : "Unadjusted daily observations"}
+        </span>
+        <a
+          href="https://www.tradingview.com/lightweight-charts/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="small muted"
+          style={{ textDecoration: "underline", textUnderlineOffset: 2 }}
+        >
+          Charting by TradingView Lightweight Charts
+        </a>
+      </div>
+
+      <details open={showTable} onToggle={(e) => setShowTable((e.currentTarget as HTMLDetailsElement).open)}>
+        <summary className="small" style={{ cursor: "pointer", fontWeight: 600, color: "var(--accent)" }}>
+          Accessible data table ({visiblePoints.length} {isNav ? "NAV points" : "OHLCV bars"})
+        </summary>
+        <div className="table-wrap" style={{ marginTop: 10 }}>
           <table>
-            <caption className="sr-only">NAV data table for {series.instrument_id}</caption>
+            <caption className="sr-only">
+              {isNav ? `NAV data table for ${series.instrument_id}` : `OHLCV data table for ${series.instrument_id}`}
+            </caption>
             <thead>
-              <tr>
-                <th>Timestamp (IST)</th>
-                <th className="num">NAV (INR)</th>
-              </tr>
+              {isNav ? (
+                <tr>
+                  <th>Timestamp (IST)</th>
+                  <th className="num">NAV (INR)</th>
+                </tr>
+              ) : (
+                <tr>
+                  <th>Timestamp (IST)</th>
+                  <th className="num">Open</th>
+                  <th className="num">High</th>
+                  <th className="num">Low</th>
+                  <th className="num">Close</th>
+                  <th className="num">Volume</th>
+                </tr>
+              )}
             </thead>
             <tbody>
-              {points.map((p) => (
-                <tr key={p.timestamp}>
-                  <td>{formatTimestamp(p.timestamp)}</td>
-                  <td className="num">{formatInr(p.nav)}</td>
-                </tr>
-              ))}
+              {visiblePoints.map((pt) =>
+                isNav && "nav" in pt ? (
+                  <tr key={pt.timestamp}>
+                    <td>{formatTimestamp(pt.timestamp)}</td>
+                    <td className="num tabular">{formatInr(pt.nav)}</td>
+                  </tr>
+                ) : "open" in pt ? (
+                  <tr key={pt.timestamp}>
+                    <td>{formatTimestamp(pt.timestamp)}</td>
+                    <td className="num tabular">{formatInr(pt.open)}</td>
+                    <td className="num tabular">{formatInr(pt.high)}</td>
+                    <td className="num tabular">{formatInr(pt.low)}</td>
+                    <td className="num tabular">{formatInr(pt.close)}</td>
+                    <td className="num tabular">
+                      {pt.volume != null ? pt.volume.toLocaleString("en-IN") : "—"}
+                    </td>
+                  </tr>
+                ) : null,
+              )}
             </tbody>
           </table>
         </div>
-      </div>
-    );
-  }
-
-  const allCandles = series.candles ?? [];
-  const candles = rangeLimit > 0 ? allCandles.slice(-rangeLimit) : allCandles;
-  if (candles.length === 0) {
-    return (
-      <div className="banner banner-info">
-        <strong>No OHLC observations available</strong>
-        <span>Missing intervals are kept explicit rather than zero-filled.</span>
-      </div>
-    );
-  }
-
-  const lows = candles.map((c) => Number(c.low));
-  const highs = candles.map((c) => Number(c.high));
-  const min = Math.min(...lows);
-  const max = Math.max(...highs);
-  const span = Math.max(max - min, 1);
-  const maxVol = Math.max(...candles.map((c) => Number(c.volume ?? 0)), 1);
-  const stepX = plotW / Math.max(candles.length, 1);
-  const xCenter = (i: number) => pad.left + stepX * i + stepX / 2;
-  const yFor = (v: number) => pad.top + plotH - ((v - min) / span) * plotH;
-  const activeCandle = hoverIdx !== null && candles[hoverIdx] ? candles[hoverIdx] : candles[candles.length - 1];
-
-  return (
-    <div className="stack">
-      <div className="row-between">
-        <div className="row small tabular" style={{ gap: 10 }}>
-          <span style={{ fontWeight: 600 }}>{formatShortDate(activeCandle.timestamp)}</span>
-          <span>O: {formatInr(activeCandle.open)}</span>
-          <span>H: {formatInr(activeCandle.high)}</span>
-          <span>L: {formatInr(activeCandle.low)}</span>
-          <span>C: {formatInr(activeCandle.close)}</span>
-          <span className="muted">
-            Vol: {activeCandle.volume != null ? Number(activeCandle.volume).toLocaleString("en-IN") : "—"}
-          </span>
-        </div>
-        <div className="filter-pills">
-          {(allCandles.length > 10
-            ? [
-                { label: "All", val: 0 },
-                { label: "90 bars", val: 90 },
-                { label: "30 bars", val: 30 },
-                { label: "10 bars", val: 10 },
-              ]
-            : [
-                { label: "All", val: 0 },
-                { label: "3 bars", val: 3 },
-                { label: "2 bars", val: 2 },
-              ]
-          ).map((opt) => (
-            <button
-              key={opt.label}
-              type="button"
-              className={`filter-pill ${rangeLimit === opt.val ? "active" : ""}`}
-              style={{ padding: "3px 10px", fontSize: 11.5 }}
-              onClick={() => {
-                setRangeLimit(opt.val);
-                setHoverIdx(null);
-              }}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="chart-frame">
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          className="chart-svg"
-          role="img"
-          aria-label={`OHLC candlestick and volume chart for ${series.instrument_id}`}
-          onMouseLeave={() => setHoverIdx(null)}
-        >
-          {[min, min + span / 2, max].map((tick) => (
-            <g key={tick}>
-              <line
-                x1={pad.left}
-                y1={yFor(tick)}
-                x2={width - pad.right}
-                y2={yFor(tick)}
-                stroke="var(--border)"
-                strokeDasharray="3 3"
-              />
-              <text x={pad.left - 10} y={yFor(tick) + 4} textAnchor="end" fontSize="11" fill="var(--text-muted)">
-                ₹{tick.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </text>
-            </g>
-          ))}
-          <line
-            x1={pad.left}
-            y1={pad.top + plotH}
-            x2={width - pad.right}
-            y2={pad.top + plotH}
-            stroke="var(--border-strong)"
-          />
-          <text x={pad.left - 10} y={volTop + volH / 2 + 4} textAnchor="end" fontSize="10" fill="var(--text-muted)">
-            VOL
-          </text>
-
-          {candles.map((c, i) => {
-            const open = Number(c.open);
-            const close = Number(c.close);
-            const high = Number(c.high);
-            const low = Number(c.low);
-            const vol = Number(c.volume ?? 0);
-            const up = close >= open;
-            const color = up ? "var(--pos-fg)" : "var(--neg-fg)";
-            const bodyTop = yFor(Math.max(open, close));
-            const bodyHeight = Math.max(Math.abs(yFor(open) - yFor(close)), 2);
-            const bodyW = Math.max(1.5, Math.min(24, stepX * 0.68));
-            const volW = Math.max(1, Math.min(20, stepX * 0.56));
-            const labelStride = Math.max(1, Math.ceil(candles.length / 7));
-            const showDate = i === 0 || i === candles.length - 1 || i % labelStride === 0;
-            const cx = xCenter(i);
-            const vH = (vol / maxVol) * volH;
-            return (
-              // biome-ignore lint/a11y/useSemanticElements: SVG candlestick supports hover/focus crosshair
-              <g
-                key={c.timestamp}
-                style={{ cursor: "crosshair" }}
-                onMouseEnter={() => setHoverIdx(i)}
-                onFocus={() => setHoverIdx(i)}
-                role="button"
-                tabIndex={0}
-                aria-label={`${formatShortDate(c.timestamp)} Open ${open}, High ${high}, Low ${low}, Close ${close}, Volume ${vol}`}
-              >
-                {hoverIdx === i && (
-                  <rect
-                    x={cx - Math.max(stepX / 2, 2)}
-                    y={pad.top}
-                    width={Math.max(stepX, 4)}
-                    height={volTop + volH - pad.top}
-                    fill="var(--bg-subtle)"
-                    opacity="0.7"
-                    rx="2"
-                  />
-                )}
-                <line x1={cx} y1={yFor(high)} x2={cx} y2={yFor(low)} stroke={color} strokeWidth={stepX < 4 ? "1" : "1.6"} />
-                <rect
-                  x={cx - bodyW / 2}
-                  y={bodyTop}
-                  width={bodyW}
-                  height={bodyHeight}
-                  fill={up ? color : "var(--bg-surface)"}
-                  stroke={color}
-                  strokeWidth={stepX < 4 ? "0.75" : "1.5"}
-                  rx={stepX < 6 ? "0.5" : "2"}
-                />
-                <rect
-                  x={cx - volW / 2}
-                  y={volTop + volH - vH}
-                  width={volW}
-                  height={Math.max(vH, 1.5)}
-                  fill={color}
-                  opacity="0.32"
-                  rx="1"
-                />
-                {showDate && (
-                  <text x={cx} y={height - 10} textAnchor="middle" fontSize="11" fill="var(--text-muted)">
-                    {formatShortDate(c.timestamp)}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-        </svg>
-        <p className="small muted" style={{ marginTop: 6 }}>
-          Filled body = Close &ge; Open (up) · Hollow body = Close &lt; Open (down). Volume shown below.
-        </p>
-      </div>
-
-      <div className="table-wrap">
-        <table>
-          <caption className="sr-only">OHLCV data table for {series.instrument_id}</caption>
-          <thead>
-            <tr>
-              <th>Timestamp (IST)</th>
-              <th className="num">Open</th>
-              <th className="num">High</th>
-              <th className="num">Low</th>
-              <th className="num">Close</th>
-              <th className="num">Volume</th>
-            </tr>
-          </thead>
-          <tbody>
-            {candles.map((c) => (
-              <tr key={c.timestamp}>
-                <td>{formatTimestamp(c.timestamp)}</td>
-                <td className="num">{formatInr(c.open)}</td>
-                <td className="num">{formatInr(c.high)}</td>
-                <td className="num">{formatInr(c.low)}</td>
-                <td className="num">{formatInr(c.close)}</td>
-                <td className="num">
-                  {c.volume != null ? Number(c.volume).toLocaleString("en-IN") : "—"}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      </details>
     </div>
   );
 }

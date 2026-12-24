@@ -317,10 +317,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <Link href="/settings" style={{ textDecoration: "none" }}>
               <Badge label={badgeLabel} tone={badgeTone} />
             </Link>
-            <Link href="/research" className="btn btn-sm btn-primary">
-              <IconPlus size={14} />
-              <span>Research</span>
-            </Link>
+            {!pathname.startsWith("/research") && (
+              <Link href="/research" className="btn btn-sm btn-primary">
+                <IconPlus size={14} />
+                <span>Research</span>
+              </Link>
+            )}
           </div>
         </header>
 

@@ -25,6 +25,7 @@ def allocate_capital(
     request: ResearchRequest,
     *,
     fee_per_position_inr: Decimal = DEFAULT_FEE_PER_POSITION_INR,
+    synthetic: bool = True,
 ) -> AllocationResult:
     """Deterministic feasible whole-unit allocation. Total cost + fees never exceeds capital.
 
@@ -92,7 +93,7 @@ def allocate_capital(
         positions=positions,
         cash_left_inr=round_paise(request.capital_inr - spent),
         method="deterministic_whole_unit_v1",
-        synthetic=True,
+        synthetic=synthetic,
     )
 
 

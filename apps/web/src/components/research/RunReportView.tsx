@@ -268,6 +268,33 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
     return <p className="muted">Loading research run…</p>;
   }
 
+  const isActiveRun =
+    run
+      ? run.status === "QUEUED" ||
+        run.status === "RUNNING" ||
+        run.status === "WAITING_RETRY" ||
+        run.status === "WAITING_INPUT" ||
+        run.status === "PAUSING" ||
+        run.status === "CANCELLING"
+      : false;
+  const isPausedRun = run ? run.status === "PAUSED" || run.status === "BUDGET_PAUSED" : false;
+
+  const horizonLabel = run
+    ? `${run.request.horizon.value} ${
+        run.request.horizon.unit === "calendar_day"
+          ? run.request.horizon.value === 1
+            ? "calendar day"
+            : "calendar days"
+          : run.request.horizon.unit === "trading_session"
+            ? run.request.horizon.value === 1
+              ? "trading session"
+              : "trading sessions"
+            : run.request.horizon.value === 1
+              ? run.request.horizon.unit
+              : `${run.request.horizon.unit}s`
+      }`
+    : "";
+
   return (
     <div className="stack-lg">
       <div className="page-header">
@@ -288,7 +315,7 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
             {report?.outcome === "RANKED" && <Badge label="Ranked Report" tone="positive" />}
           </div>
           <p className="small muted">
-            {formatInr(run.request.capital_inr)} · {run.request.horizon.value} {run.request.horizon.unit} ·{" "}
+            {formatInr(run.request.capital_inr)} · {horizonLabel} ·{" "}
             {run.request.asset_types.map((t) => ASSET_TYPE_LABELS[t]).join(", ")} · Effective cutoff{" "}
             {formatTimestamp(report?.as_of ?? run.request.as_of)}
             {report?.requested_as_of && report.requested_as_of !== report.as_of
@@ -300,23 +327,29 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
           <Link href={`/sessions/${encodeURIComponent(sessionId)}`} className="btn btn-sm">
             Open Session Chat
           </Link>
-          <button type="button" className="btn btn-sm" onClick={() => sendRunCommand("pause")} disabled={commandBusy}>
-            <IconPause size={13} />
-            <span>Pause</span>
-          </button>
-          <button type="button" className="btn btn-sm" onClick={() => sendRunCommand("resume")} disabled={commandBusy}>
-            <IconPlay size={13} />
-            <span>Resume</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-danger"
-            onClick={() => sendRunCommand("cancel")}
-            disabled={commandBusy}
-          >
-            <IconStop size={13} />
-            <span>Cancel</span>
-          </button>
+          {isActiveRun && (
+            <button type="button" className="btn btn-sm" onClick={() => sendRunCommand("pause")} disabled={commandBusy}>
+              <IconPause size={13} />
+              <span>Pause</span>
+            </button>
+          )}
+          {isPausedRun && (
+            <button type="button" className="btn btn-sm" onClick={() => sendRunCommand("resume")} disabled={commandBusy}>
+              <IconPlay size={13} />
+              <span>Resume</span>
+            </button>
+          )}
+          {(isActiveRun || isPausedRun) && (
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              onClick={() => sendRunCommand("cancel")}
+              disabled={commandBusy}
+            >
+              <IconStop size={13} />
+              <span>Cancel</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -390,11 +423,25 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
       </section>
 
       {report && (
+        <nav aria-label="Report sections" className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <a href="#allocation-heading" className="filter-pill" style={{ textDecoration: "none" }}>
+            Allocation
+          </a>
+          <a href="#evidence" className="filter-pill" style={{ textDecoration: "none" }}>
+            Evidence &amp; Source Age
+          </a>
+          <a href="#candidates" className="filter-pill" style={{ textDecoration: "none" }}>
+            Candidate Comparison ({counts.all})
+          </a>
+        </nav>
+      )}
+
+      {report && (
         <section className="grid-2" aria-label="Decision summary">
           <div className="card card-tight stack" style={{ gap: 4 }}>
             <span className="kpi-label">1. What did you ask &amp; what was covered?</span>
             <span className="small">
-              Budget {formatInr(run.request.capital_inr)} · {run.request.horizon.value} {run.request.horizon.unit} ·{" "}
+              Budget {formatInr(run.request.capital_inr)} · {horizonLabel} ·{" "}
               {run.request.asset_types.map((t) => ASSET_TYPE_LABELS[t]).join(", ")}.{" "}
               Screened {counts.all} {counts.all === 1 ? "instrument" : "instruments"} ({counts.eligible} eligible,{" "}
               {counts.excluded} excluded, {counts.data_limited} lacking evidence/freshness).
@@ -404,9 +451,11 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
           <div className="card card-tight stack" style={{ gap: 4 }}>
             <span className="kpi-label">2. Why did these candidates rank?</span>
             <span className="small">
-              {report.candidates.find((c) => c.rank === 1)
-                ? `Top rank: ${report.candidates.find((c) => c.rank === 1)?.instrument_id} (score ${report.candidates.find((c) => c.rank === 1)?.score ?? "0"}). Ranked using deterministic horizon-weighted liquidity, trend, and risk factors — historical scores do not guarantee future returns.`
-                : "No eligible candidate met budget and freshness rules; holding cash is preserved."}
+              {(() => {
+                const top = report.candidates.find((c) => c.rank === 1) ?? report.candidates.find((c) => c.eligible);
+                if (!top) return "No eligible candidate met budget and freshness rules; holding cash is preserved.";
+                return `Top candidate: ${top.instrument_id}${top.score != null ? ` (score ${top.score})` : ""}. Ranked using deterministic horizon-weighted liquidity, trend, and risk factors — historical scores do not guarantee future returns.`;
+              })()}
             </span>
           </div>
           <div className="card card-tight stack" style={{ gap: 4 }}>
@@ -434,7 +483,11 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
             </h2>
             <p className="small muted">
               {report
-                ? `Data as of ${formatTimestamp(report.as_of)} · Method: ${report.allocation?.method ?? "deterministic"}`
+                ? `Data as of ${formatTimestamp(report.as_of)} · Method: ${
+                    report.allocation?.method === "synthetic_fixture_only"
+                      ? "Synthetic fixture allocation"
+                      : (report.allocation?.method ?? "deterministic")
+                  }`
                 : "Allocation will appear once the research run finishes."}
             </p>
           </div>
