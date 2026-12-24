@@ -72,7 +72,7 @@ const WORKFLOW_STEPS: Array<{
       "Filter NSE and BSE cash equities and ETFs by symbol or exchange. Non-equity debt rows are excluded from equity rankings.",
     proofTitle: "Bounded Snapshot Scope",
     proofDetail:
-      "Acquires quotes and daily history for up to 20 affordable candidates in canonical ID order with explicit freshness timestamps.",
+      "Acquires quotes and daily history for up to 20 affordable candidates prioritized by explicit selection, featured liquid names, quote freshness, and capital headroom.",
     svgKind: "radar",
   },
   {

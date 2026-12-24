@@ -1,7 +1,5 @@
 "use client";
 
-import { AnimatePresence } from "motion/react";
-import * as m from "motion/react-m";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -90,27 +88,62 @@ export function IntakeForm({
     exchange: string;
   } | null>(null);
   const [runDeepScan, setRunDeepScan] = useState(!studio);
-  const [showAdvanced, setShowAdvanced] = useState(!studio);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isUpstoxLive = mode === "live" && health?.data_provider === "upstox";
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const p = params.get("prompt");
-    const iid = params.get("instrumentId");
-    const iname = params.get("name");
-    const iex = params.get("exchange");
-    if (iid) {
-      setInstrumentIds(iid);
-      setSelectedContext({ instrumentId: iid, name: iname || iid, exchange: iex || "" });
+    const syncFromUrl = () => {
+      const params = new URLSearchParams(window.location.search);
+      const p = params.get("prompt");
+      const iid = params.get("instrumentId");
+      const iname = params.get("name");
+      const iex = params.get("exchange");
+      const urlMode = params.get("mode");
+      if (iid) {
+        setInstrumentIds(iid);
+        setSelectedContext({ instrumentId: iid, name: iname || iid, exchange: iex || "" });
+      }
+      if (p) {
+        setInstructions(p);
+      }
+      if (studio) {
+        if (urlMode === "scan") {
+          setRunDeepScan(true);
+        } else if (urlMode === "ask" || p) {
+          setRunDeepScan(false);
+        }
+      }
+    };
+    syncFromUrl();
+    window.addEventListener("popstate", syncFromUrl);
+    return () => window.removeEventListener("popstate", syncFromUrl);
+  }, [studio]);
+
+  const switchStudioMode = (nextScan: boolean) => {
+    setRunDeepScan(nextScan);
+    setError(null);
+    if (typeof window !== "undefined" && studio) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("mode", nextScan ? "scan" : "ask");
+      window.history.pushState({}, "", url.toString());
     }
-    if (p) {
-      setInstructions(p);
-      setRunDeepScan(false);
-    }
-  }, []);
+  };
+
+  // Immediate inline validation for structured scan
+  const trimmedCapital = capital.trim();
+  const capitalError =
+    trimmedCapital.length > 0 && (!/^\d+(\.\d{1,2})?$/.test(trimmedCapital) || Number(trimmedCapital) <= 0)
+      ? "Enter a positive INR amount (e.g. 5000 or 5000.00)."
+      : null;
+  const hvNum = Number(horizonValue);
+  const horizonError =
+    horizonValue.trim().length > 0 && (!Number.isInteger(hvNum) || hvNum <= 0)
+      ? "Horizon must be a positive whole number."
+      : null;
+  const categoriesError =
+    assetTypes.length === 0 ? "Select at least one investment category." : null;
 
   const toggleAssetType = (type: AssetType) => {
     setAssetTypes((prev) =>
@@ -172,8 +205,8 @@ export function IntakeForm({
       return;
     }
 
-    const trimmedCapital = capital.trim();
-    if (!/^\d+(\.\d{1,2})?$/.test(trimmedCapital) || Number(trimmedCapital) <= 0) {
+    const trimmedCap = capital.trim();
+    if (!/^\d+(\.\d{1,2})?$/.test(trimmedCap) || Number(trimmedCap) <= 0) {
       setError("Enter a valid positive INR capital amount (up to 2 decimal places).");
       return;
     }
@@ -189,7 +222,7 @@ export function IntakeForm({
 
     const requestBody: ResearchRequest = {
       allow_cash: true,
-      capital_inr: trimmedCapital,
+      capital_inr: trimmedCap,
       horizon: { value: hv, unit: horizonUnit },
       asset_types: assetTypes,
       objective,
@@ -257,9 +290,20 @@ export function IntakeForm({
       ? PRESETS.filter((p) => !p.assetTypes.includes("open_end_fund"))
       : PRESETS;
 
+    const unitLabel =
+      horizonUnit === "calendar_day"
+        ? Number(horizonValue) === 1 ? "calendar day" : "calendar days"
+        : horizonUnit === "trading_session"
+          ? Number(horizonValue) === 1 ? "trading session" : "trading sessions"
+          : horizonUnit === "month"
+            ? Number(horizonValue) === 1 ? "month" : "months"
+            : Number(horizonValue) === 1 ? "year" : "years";
+
+    const selectedCategoryLabels = assetTypes.map((t) => ASSET_TYPE_LABELS[t]).join(", ") || "None selected";
+
     return (
       <form onSubmit={handleSubmit} className="stack-lg" noValidate>
-        {/* Distinct Entry Point Chooser: Quick Question vs Structured Allocation */}
+        {/* Distinct Entry Point Chooser: Ask about a stock vs Find investment options */}
         <div
           role="tablist"
           aria-label="Choose research mode"
@@ -272,12 +316,10 @@ export function IntakeForm({
           <button
             type="button"
             role="tab"
+            id="tab-ask-stock"
             aria-selected={!runDeepScan}
-            onClick={() => {
-              setRunDeepScan(false);
-              setShowAdvanced(false);
-              setError(null);
-            }}
+            aria-controls="panel-ask-stock"
+            onClick={() => switchStudioMode(false)}
             className="card"
             style={{
               textAlign: "left",
@@ -287,23 +329,21 @@ export function IntakeForm({
               background: !runDeepScan ? "var(--accent-soft)" : "var(--bg-surface)",
             }}
           >
-            <strong style={{ display: "block", fontSize: 14, color: "var(--text-primary)" }}>
-              Quick Stock Question
+            <strong style={{ display: "block", fontSize: 14, color: "var(--text-primary)", marginBottom: 3 }}>
+              Ask about a stock
             </strong>
             <span className="small muted">
-              Input: plain-English question · Output: grounded price check &amp; risk summary.
+              Ask a plain-English question for a quick price check, key risks, and cited evidence.
             </span>
           </button>
 
           <button
             type="button"
             role="tab"
+            id="tab-find-options"
             aria-selected={runDeepScan}
-            onClick={() => {
-              setRunDeepScan(true);
-              setShowAdvanced(true);
-              setError(null);
-            }}
+            aria-controls="panel-find-options"
+            onClick={() => switchStudioMode(true)}
             className="card"
             style={{
               textAlign: "left",
@@ -313,21 +353,23 @@ export function IntakeForm({
               background: runDeepScan ? "var(--accent-soft)" : "var(--bg-surface)",
             }}
           >
-            <strong style={{ display: "block", fontSize: 14, color: "var(--text-primary)" }}>
-              Structured Allocation Scan
+            <strong style={{ display: "block", fontSize: 14, color: "var(--text-primary)", marginBottom: 3 }}>
+              Find investment options
             </strong>
             <span className="small muted">
-              Input: INR budget &amp; horizon · Output: whole-share ranking, residual cash &amp; report.
+              Set your INR budget, horizon, and risk to rank eligible options and compute a whole-share split.
             </span>
           </button>
         </div>
 
         {selectedContext && (
-          <div className="banner banner-info" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+          <div
+            className="banner banner-info"
+            style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}
+          >
             <span>
-              <strong>Selected stock:</strong> {selectedContext.name}
-              {selectedContext.exchange ? ` (${selectedContext.exchange})` : ""} ·{" "}
-              <span className="mono">{selectedContext.instrumentId}</span>
+              <strong>Selected company:</strong> {selectedContext.name}
+              {selectedContext.exchange ? ` (${selectedContext.exchange})` : ""}
             </span>
             <button
               type="button"
@@ -342,251 +384,303 @@ export function IntakeForm({
           </div>
         )}
 
-        <div className="composer-shell">
-          <label htmlFor="studio-instructions" className="sr-only">
-            Describe your research objective
-          </label>
-          <textarea
-            id="studio-instructions"
-            className="composer-prompt-area"
-            value={instructions}
-            onChange={(e) => setInstructions(e.target.value)}
-            placeholder={
-              runDeepScan
-                ? "Optional instructions for your allocation scan — e.g. Focus on NSE large-cap equities within INR 5,000…"
-                : "Ask about any Indian stock — e.g. What is the current Reliance Industries price and key risks?"
-            }
-          />
+        {!runDeepScan ? (
+          <div id="panel-ask-stock" role="tabpanel" aria-labelledby="tab-ask-stock" className="stack">
+            <div className="composer-shell">
+              <label htmlFor="studio-instructions" className="sr-only">
+                Ask about a stock
+              </label>
+              <textarea
+                id="studio-instructions"
+                className="composer-prompt-area"
+                value={instructions}
+                onChange={(e) => {
+                  setInstructions(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="Ask about any Indian stock — e.g. What is the current Reliance Industries price and key risks?"
+              />
 
-          <div className="composer-constraints-bar">
-            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-              {runDeepScan ? (
-                <>
-                  <span className="badge badge-neutral tabular">{formatInr(capital)}</span>
-                  <span className="badge badge-neutral tabular">
-                    {horizonValue} {horizonUnit.replace("_", " ")}
-                  </span>
-                  <span className="badge badge-neutral" style={{ textTransform: "capitalize" }}>{risk} risk</span>
-                </>
-              ) : (
+              <div className="composer-constraints-bar">
                 <span className="small muted">Grounded in local data-rights policy · cites saved evidence</span>
-              )}
+                <button type="submit" className="btn btn-primary" disabled={submitting}>
+                  <span>{submitting ? "Opening…" : "Ask AI"}</span>
+                  <IconArrowRight size={15} />
+                </button>
+              </div>
             </div>
-
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
-              <span>{submitting ? "Opening…" : runDeepScan ? "Run Allocation Scan" : "Ask AI"}</span>
-              <IconArrowRight size={15} />
-            </button>
           </div>
-        </div>
-
-        {runDeepScan && (
-          <div className="row" style={{ justifyContent: "center", gap: 8, flexWrap: "wrap" }}>
-            {visiblePresets.map((p) => (
-              <button
-                key={p.label}
-                type="button"
-                className="filter-pill"
-                onClick={() => applyPreset(p)}
-              >
-                {mode === "demo" ? `Demo: ${p.label}` : p.label}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <AnimatePresence initial={false}>
-          {showAdvanced && (
-            <m.section
-              key="structured-constraints"
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              style={{ overflow: "hidden" }}
-              className="card stack-lg"
-              aria-label="Structured research constraints"
-            >
-            <div className="card-header" style={{ marginBottom: 0 }}>
-              <div>
-                <h2>Scan Criteria</h2>
-                <p className="small muted">
-                  Set your INR budget, holding horizon, and risk level.
-                </p>
-              </div>
+        ) : (
+          <div id="panel-find-options" role="tabpanel" aria-labelledby="tab-find-options" className="stack-lg">
+            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <span className="small muted" style={{ fontWeight: 600 }}>Quick presets:</span>
+              {visiblePresets.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  className="filter-pill"
+                  onClick={() => applyPreset(p)}
+                >
+                  {mode === "demo" ? `Demo: ${p.label}` : p.label}
+                </button>
+              ))}
             </div>
 
-            <div className="grid-3">
-              <div className="field">
-                <label htmlFor="capital-inr">Capital (INR)</label>
-                <input
-                  id="capital-inr"
-                  className="input tabular"
-                  inputMode="decimal"
-                  value={capital}
-                  onChange={(e) => setCapital(e.target.value)}
-                  required
-                />
+            {/* Step 1: Core Criteria BEFORE Review & Submit */}
+            <section className="card stack-lg" aria-label="Step 1: Investment criteria">
+              <div className="card-header" style={{ marginBottom: 0 }}>
+                <div>
+                  <h2>1. Investment Criteria</h2>
+                  <p className="small muted">
+                    Enter your INR budget, holding horizon, eligible categories, and risk preference.
+                  </p>
+                </div>
               </div>
 
-              <div className="field">
-                <label htmlFor="horizon-value">Horizon value</label>
-                <input
-                  id="horizon-value"
-                  className="input tabular"
-                  inputMode="numeric"
-                  value={horizonValue}
-                  onChange={(e) => setHorizonValue(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="field">
-                <label htmlFor="horizon-unit">Horizon unit</label>
-                <select
-                  id="horizon-unit"
-                  className="select"
-                  value={horizonUnit}
-                  onChange={(e) => setHorizonUnit(e.target.value as ResearchRequest["horizon"]["unit"])}
-                >
-                  <option value="calendar_day">Calendar days</option>
-                  <option value="trading_session">Trading sessions</option>
-                  <option value="month">Months</option>
-                  <option value="year">Years</option>
-                </select>
-              </div>
-            </div>
-
-            <fieldset className="field" style={{ border: "none", padding: 0, margin: 0 }}>
-              <legend style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 6 }}>
-                Asset categories
-              </legend>
-              <div className="checkbox-grid">
-                {ALL_ASSET_TYPES.map((type) => {
-                  const unsupportedLive = isUpstoxLive && (type === "open_end_fund" || type === "commodity_fund");
-                  return (
-                    <label
-                      key={type}
-                      className="checkbox-pill"
-                      style={unsupportedLive ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
-                      title={unsupportedLive ? "Mutual fund NAV is not supported by Upstox live data; available in Demo mode." : undefined}
-                    >
-                      <input
-                        type="checkbox"
-                        disabled={unsupportedLive}
-                        checked={!unsupportedLive && assetTypes.includes(type)}
-                        onChange={() => {
-                          if (!unsupportedLive) toggleAssetType(type);
-                        }}
-                      />
-                      <span>{ASSET_TYPE_LABELS[type]}</span>
-                    </label>
-                  );
-                })}
-              </div>
-              {isUpstoxLive && (
-                <span className="small muted">
-                  Live Upstox mode supports Indian Equities, ETFs, and Commodity ETFs. Open-ended mutual fund NAV scenarios are available in Demo mode.
-                </span>
-              )}
-            </fieldset>
-
-            <div className="grid-3">
-              <div className="field">
-                <label htmlFor="objective">Objective</label>
-                <select
-                  id="objective"
-                  className="select"
-                  value={objective}
-                  onChange={(e) => setObjective(e.target.value as NonNullable<ResearchRequest["objective"]>)}
-                >
-                  <option value="risk_adjusted_opportunity">Risk-adjusted opportunity</option>
-                  <option value="capital_preservation">Capital preservation</option>
-                  <option value="expected_return">Expected return</option>
-                  <option value="probability_positive">Probability positive</option>
-                </select>
-              </div>
-
-              <div className="field">
-                <label htmlFor="risk-tolerance">Risk tolerance</label>
-                <select
-                  id="risk-tolerance"
-                  className="select"
-                  value={risk}
-                  onChange={(e) => setRisk(e.target.value as NonNullable<ResearchRequest["risk"]>)}
-                >
-                  <option value="low">Low</option>
-                  <option value="moderate">Moderate</option>
-                  <option value="high">High</option>
-                </select>
-              </div>
-
-              <div className="field">
-                <label htmlFor="max-positions">Maximum positions</label>
-                <input
-                  id="max-positions"
-                  className="input tabular"
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={maxPositions}
-                  onChange={(e) => setMaxPositions(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <details open={Boolean(selectedContext)}>
-              <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 13, color: "var(--accent)" }}>
-                Optional: Specific Companies, Exclusions &amp; Title
-              </summary>
-              <div className="stack" style={{ marginTop: 12, gap: 12 }}>
+              <div className="grid-3">
                 <div className="field">
-                  <label htmlFor="session-title">Research title</label>
+                  <label htmlFor="capital-inr">Capital (INR)</label>
                   <input
-                    id="session-title"
-                    className="input"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g., INR 5,000 Equity Research"
+                    id="capital-inr"
+                    className="input tabular"
+                    inputMode="decimal"
+                    value={capital}
+                    aria-invalid={Boolean(capitalError)}
+                    aria-describedby={capitalError ? "capital-error" : undefined}
+                    onChange={(e) => {
+                      setCapital(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    required
+                  />
+                  {capitalError && (
+                    <span id="capital-error" className="small" style={{ color: "var(--neg-fg)" }} role="alert">
+                      {capitalError}
+                    </span>
+                  )}
+                </div>
+
+                <div className="field">
+                  <label htmlFor="horizon-value">Horizon value</label>
+                  <input
+                    id="horizon-value"
+                    className="input tabular"
+                    inputMode="numeric"
+                    value={horizonValue}
+                    aria-invalid={Boolean(horizonError)}
+                    aria-describedby={horizonError ? "horizon-error" : undefined}
+                    onChange={(e) => {
+                      setHorizonValue(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    required
+                  />
+                  {horizonError && (
+                    <span id="horizon-error" className="small" style={{ color: "var(--neg-fg)" }} role="alert">
+                      {horizonError}
+                    </span>
+                  )}
+                </div>
+
+                <div className="field">
+                  <label htmlFor="horizon-unit">Horizon unit</label>
+                  <select
+                    id="horizon-unit"
+                    className="select"
+                    value={horizonUnit}
+                    onChange={(e) => setHorizonUnit(e.target.value as ResearchRequest["horizon"]["unit"])}
+                  >
+                    <option value="calendar_day">Calendar days</option>
+                    <option value="trading_session">Trading sessions</option>
+                    <option value="month">Months</option>
+                    <option value="year">Years</option>
+                  </select>
+                </div>
+              </div>
+
+              <fieldset className="field" style={{ border: "none", padding: 0, margin: 0 }}>
+                <legend style={{ fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 6 }}>
+                  Investment categories
+                </legend>
+                <div className="checkbox-grid">
+                  {ALL_ASSET_TYPES.map((type) => {
+                    const unsupportedLive = isUpstoxLive && (type === "open_end_fund" || type === "commodity_fund");
+                    return (
+                      <label
+                        key={type}
+                        className="checkbox-pill"
+                        style={unsupportedLive ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
+                        title={unsupportedLive ? "Mutual fund NAV is not supported by Upstox live data; available in Demo mode." : undefined}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={unsupportedLive}
+                          checked={!unsupportedLive && assetTypes.includes(type)}
+                          onChange={() => {
+                            if (!unsupportedLive) toggleAssetType(type);
+                          }}
+                        />
+                        <span>{ASSET_TYPE_LABELS[type]}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {categoriesError && (
+                  <span className="small" style={{ color: "var(--neg-fg)" }} role="alert">
+                    {categoriesError}
+                  </span>
+                )}
+                {isUpstoxLive && (
+                  <span className="small muted">
+                    Live Upstox mode supports Indian Equities, ETFs, and Commodity ETFs. Open-ended mutual fund NAV scenarios are available in Demo mode.
+                  </span>
+                )}
+              </fieldset>
+
+              <div className="grid-3">
+                <div className="field">
+                  <label htmlFor="risk-tolerance">Risk preference</label>
+                  <select
+                    id="risk-tolerance"
+                    className="select"
+                    value={risk}
+                    onChange={(e) => setRisk(e.target.value as NonNullable<ResearchRequest["risk"]>)}
+                  >
+                    <option value="low">Low</option>
+                    <option value="moderate">Moderate</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="objective">Objective</label>
+                  <select
+                    id="objective"
+                    className="select"
+                    value={objective}
+                    onChange={(e) => setObjective(e.target.value as NonNullable<ResearchRequest["objective"]>)}
+                  >
+                    <option value="risk_adjusted_opportunity">Risk-adjusted opportunity</option>
+                    <option value="capital_preservation">Capital preservation</option>
+                    <option value="expected_return">Expected return</option>
+                    <option value="probability_positive">Probability positive</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="max-positions">Maximum positions</label>
+                  <input
+                    id="max-positions"
+                    className="input tabular"
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={maxPositions}
+                    onChange={(e) => setMaxPositions(e.target.value)}
                   />
                 </div>
-                <div className="grid-3">
+              </div>
+            </section>
+
+            {/* Step 2: Optional Refinements & Free-Text Instructions */}
+            <section className="card" aria-label="Step 2: Optional refinements">
+              <details open={Boolean(selectedContext || instructions.trim() || exclusions.trim())}>
+                <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 14, color: "var(--text-primary)" }}>
+                  2. Optional: Specific Company, Exclusions &amp; Instructions
+                </summary>
+                <div className="stack" style={{ marginTop: 14, gap: 14 }}>
                   <div className="field">
-                    <label htmlFor="sectors">Sector focus (optional)</label>
-                    <input
-                      id="sectors"
-                      className="input"
-                      disabled={isUpstoxLive}
-                      value={isUpstoxLive ? "" : sectors}
-                      onChange={(e) => setSectors(e.target.value)}
-                      placeholder={isUpstoxLive ? "Unavailable in live Upstox mode" : "e.g., IT, Banking"}
+                    <label htmlFor="studio-instructions">Free-text research instructions (optional)</label>
+                    <textarea
+                      id="studio-instructions"
+                      className="textarea"
+                      rows={2}
+                      value={instructions}
+                      onChange={(e) => setInstructions(e.target.value)}
+                      placeholder="e.g., Focus on liquid large-cap NSE equities within INR 5,000…"
                     />
                   </div>
-                  <div className="field">
-                    <label htmlFor="instrument-ids">Specific instruments (optional)</label>
-                    <input
-                      id="instrument-ids"
-                      className="input"
-                      value={instrumentIds}
-                      onChange={(e) => setInstrumentIds(e.target.value)}
-                      placeholder="e.g., eq:NSE:INE002A01018"
-                    />
+                  <div className="grid-3">
+                    <div className="field">
+                      <label htmlFor="instrument-ids">Specific instruments (optional)</label>
+                      <input
+                        id="instrument-ids"
+                        className="input"
+                        value={instrumentIds}
+                        onChange={(e) => setInstrumentIds(e.target.value)}
+                        placeholder="e.g., eq:NSE:INE002A01018"
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="exclusions">Exclude instruments (optional)</label>
+                      <input
+                        id="exclusions"
+                        className="input"
+                        value={exclusions}
+                        onChange={(e) => setExclusions(e.target.value)}
+                        placeholder="e.g., eq:NSE:..."
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="sectors">Sector focus (optional)</label>
+                      <input
+                        id="sectors"
+                        className="input"
+                        disabled={isUpstoxLive}
+                        value={isUpstoxLive ? "" : sectors}
+                        onChange={(e) => setSectors(e.target.value)}
+                        placeholder={isUpstoxLive ? "Unavailable in live Upstox mode" : "e.g., IT, Banking"}
+                      />
+                    </div>
                   </div>
                   <div className="field">
-                    <label htmlFor="exclusions">Exclude instruments (optional)</label>
+                    <label htmlFor="session-title">Research session title (optional)</label>
                     <input
-                      id="exclusions"
+                      id="session-title"
                       className="input"
-                      value={exclusions}
-                      onChange={(e) => setExclusions(e.target.value)}
-                      placeholder="e.g., eq:NSE:..."
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="e.g., INR 5,000 Equity Research"
                     />
                   </div>
                 </div>
+              </details>
+            </section>
+
+            {/* Step 3: Concise Review Summary & Final Submit */}
+            <section className="card stack" aria-label="Step 3: Review and run">
+              <div className="row-between" style={{ flexWrap: "wrap", gap: 12 }}>
+                <div className="stack" style={{ gap: 6 }}>
+                  <h2 style={{ fontSize: 15 }}>3. Review Scan Summary</h2>
+                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                    <span className="badge badge-neutral tabular">
+                      {capitalError ? "Invalid budget" : formatInr(capital)}
+                    </span>
+                    <span className="badge badge-neutral tabular">
+                      {horizonError ? "Invalid horizon" : `${horizonValue} ${unitLabel}`}
+                    </span>
+                    <span className="badge badge-neutral">{selectedCategoryLabels}</span>
+                    <span className="badge badge-neutral" style={{ textTransform: "capitalize" }}>
+                      {risk} risk
+                    </span>
+                    {selectedContext && (
+                      <span className="badge badge-info">Focus: {selectedContext.name}</span>
+                    )}
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  disabled={submitting || Boolean(capitalError || horizonError || categoriesError)}
+                >
+                  <span>{submitting ? "Starting Scan…" : "Run Allocation Scan"}</span>
+                  <IconArrowRight size={15} />
+                </button>
               </div>
-            </details>
-          </m.section>
-          )}
-        </AnimatePresence>
+            </section>
+          </div>
+        )}
 
         {error && (
           <div className="banner banner-negative" role="alert">
@@ -599,20 +693,21 @@ export function IntakeForm({
           <div className="banner banner-info" role="status">
             <strong>Live Upstox acquisition scope</strong>
             <span>
-              Supports cash equities, ETFs, and commodity ETFs. Broad discovery quotes the cash catalog and fetches
-              daily history for at most 20 affordable instruments in canonical-ID order with deterministic ranking.
-              Mutual-fund NAV and sector filtering are currently unsupported and fail explicitly.
+              Supports cash equities, ETFs, and commodity ETFs. Broad discovery screens the eligible cash universe with
+              batched quotes, then fetches daily history for up to 20 affordable candidates prioritized by explicit
+              selection, featured liquid names, quote freshness, and capital headroom. Mutual-fund NAV and sector
+              filtering are currently unsupported and fail explicitly.
             </span>
           </div>
         )}
 
-        <div className="row-between small muted" style={{ padding: "0 4px" }}>
+        <div className="row-between small muted" style={{ padding: "0 4px", flexWrap: "wrap", gap: 8 }}>
           <span>
             {mode === "demo"
               ? "Runs locally using canonical G0 synthetic fixtures (no live market calls)."
               : health?.persistence === "postgresql"
-                ? `Idempotent submission persisted to PostgreSQL (DATA_PROVIDER=${health.data_provider}, MODEL_PROVIDER=${health.model_provider}).`
-                : "Idempotent submission via /api/v1/sessions/{id}/runs."}
+                ? "Idempotent submission persisted to local PostgreSQL."
+                : "Idempotent submission via local research API."}
           </span>
           <Link href="/settings" style={{ fontWeight: 600 }}>
             Change data mode →

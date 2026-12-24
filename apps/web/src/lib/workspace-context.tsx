@@ -7,6 +7,14 @@ import { demoAdapter, resetDemoState } from "./demo-adapter";
 
 export type TransportMode = "checking" | "demo" | "live";
 
+export type ConnectionState =
+  | "checking"
+  | "connected_live"
+  | "connected_fixture"
+  | "demo"
+  | "auth_required"
+  | "unavailable";
+
 export interface BackendHealthInfo {
   status: string;
   mode: string;
@@ -20,8 +28,10 @@ export interface BackendHealthInfo {
 
 interface WorkspaceContextValue {
   mode: TransportMode;
+  connectionState: ConnectionState;
   health: BackendHealthInfo | null;
   sessions: Session[];
+  sessionsLoading: boolean;
   connectionError: string | null;
   refreshSessions: () => Promise<void>;
   resetDemo: () => void;
@@ -31,8 +41,10 @@ interface WorkspaceContextValue {
 
 const WorkspaceContext = createContext<WorkspaceContextValue>({
   mode: "checking",
+  connectionState: "checking",
   health: null,
   sessions: [],
+  sessionsLoading: true,
   connectionError: null,
   refreshSessions: async () => {},
   resetDemo: () => {},
@@ -40,11 +52,28 @@ const WorkspaceContext = createContext<WorkspaceContextValue>({
   preferredMode: "auto",
 });
 
+function deriveConnectionState(
+  mode: TransportMode,
+  health: BackendHealthInfo | null,
+  connectionError: string | null,
+): ConnectionState {
+  if (mode === "checking") return "checking";
+  if (mode === "demo") return "demo";
+  if (connectionError && !health) return "unavailable";
+  if (health?.data_provider === "upstox" && health.upstox_status !== "connected") {
+    return "auth_required";
+  }
+  if (health?.persistence === "postgresql") return "connected_live";
+  if (health) return "connected_fixture";
+  return "unavailable";
+}
+
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [preferredMode, setPreferredModeState] = useState<"auto" | "demo">("auto");
   const [mode, setMode] = useState<TransportMode>("checking");
   const [health, setHealth] = useState<BackendHealthInfo | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState<boolean>(true);
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
   const refreshSessions = useCallback(async () => {
@@ -53,12 +82,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     // Default to "auto" so real live Upstox + PostgreSQL + AI connects automatically when running
     const effectivePref = pref === "demo" ? "demo" : "auto";
     setPreferredModeState(effectivePref);
+    setSessionsLoading(true);
 
     if (effectivePref === "demo") {
       setMode("demo");
       setHealth(null);
       setConnectionError(null);
       setSessions(demoAdapter.listSessions());
+      setSessionsLoading(false);
       return;
     }
 
@@ -75,6 +106,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           hRes.ok ? null : `Backend /health returned HTTP ${hRes.status}; provider status unavailable.`,
         );
         setSessions(sRes.data.items);
+        setSessionsLoading(false);
         return;
       }
       setConnectionError(
@@ -88,6 +120,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setHealth(null);
     setMode("live");
     setSessions([]);
+    setSessionsLoading(false);
   }, []);
 
   useEffect(() => {
@@ -110,12 +143,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     refreshSessions();
   }, [refreshSessions]);
 
+  const connectionState = deriveConnectionState(mode, health, connectionError);
+
   return (
     <WorkspaceContext.Provider
       value={{
         mode,
+        connectionState,
         health,
         sessions,
+        sessionsLoading,
         connectionError,
         refreshSessions,
         resetDemo,

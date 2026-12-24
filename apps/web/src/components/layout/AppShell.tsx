@@ -19,6 +19,7 @@ import {
   IconSettings,
   IconX,
 } from "@/components/ui/Icons";
+import { formatTimestamp } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace-context";
 
 function routeTitle(pathname: string): string {
@@ -38,7 +39,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [navOpen, setNavOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const toggleBtnRef = useRef<HTMLButtonElement>(null);
-  const { mode, health, sessions, connectionError, refreshSessions, setPreferredMode } = useWorkspace();
+  const { mode, connectionState, health, sessions, sessionsLoading, connectionError, refreshSessions, setPreferredMode } = useWorkspace();
 
   const closeNav = useCallback(() => {
     setNavOpen(false);
@@ -75,9 +76,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return <>{children}</>;
   }
 
-  const isPg = mode === "live" && health?.persistence === "postgresql";
   const isUpstox = health?.data_provider === "upstox";
-  const upstoxConnected = isUpstox && health?.upstox_status === "connected";
 
   const toggleSidebar = () => {
     if (typeof window !== "undefined" && window.innerWidth <= 960) {
@@ -96,45 +95,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const badgeLabel =
-    mode === "checking"
-      ? "Connecting…"
-      : connectionError && !health
-        ? "Backend Disconnected"
-        : isPg
-          ? `Connected · ${isUpstox ? (upstoxConnected ? "Upstox" : `Upstox (${health?.upstox_status ?? "check"})`) : (health?.data_provider ?? "synthetic")}`
-          : mode === "live"
-            ? health
+    connectionState === "checking"
+      ? "Checking connection…"
+      : connectionState === "unavailable"
+        ? "Backend Unavailable"
+        : connectionState === "auth_required"
+          ? `Upstox (${health?.upstox_status ?? "auth required"})`
+          : connectionState === "connected_live"
+            ? `Connected · ${isUpstox ? "Upstox" : (health?.data_provider ?? "local")}`
+            : connectionState === "connected_fixture"
               ? "Fixture API · Synthetic"
-              : "Backend Unavailable"
-            : "Demo · Synthetic Data";
+              : "Demo · Synthetic Data";
 
   const badgeTone =
-    mode === "checking"
+    connectionState === "checking"
       ? "neutral"
-      : connectionError && !health
+      : connectionState === "unavailable"
         ? "negative"
-        : isPg
-          ? isUpstox && !upstoxConnected
-            ? "warning"
-            : "positive"
-          : mode === "live"
-            ? health
+        : connectionState === "auth_required"
+          ? "warning"
+          : connectionState === "connected_live"
+            ? "positive"
+            : connectionState === "connected_fixture"
               ? "info"
-              : "negative"
-            : "warning";
+              : "warning";
 
   const statusDotColor =
-    mode === "checking"
+    connectionState === "checking"
       ? "var(--text-muted)"
-      : connectionError && !health
+      : connectionState === "unavailable"
         ? "var(--neg-fg)"
-        : isPg
-          ? isUpstox && !upstoxConnected
-            ? "var(--warn-fg)"
-            : "var(--pos-fg)"
-          : mode === "live"
-            ? "var(--text-secondary)"
-            : "var(--accent)";
+        : connectionState === "auth_required"
+          ? "var(--warn-fg)"
+          : connectionState === "connected_live"
+            ? "var(--pos-fg)"
+            : connectionState === "connected_fixture"
+              ? "var(--text-secondary)"
+              : "var(--accent)";
   const isChatRoute = pathname.startsWith("/sessions/") && !pathname.includes("/runs/");
   const explorerHref =
     mode === "demo"
@@ -236,7 +233,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <div className="nav-section">
           <div className="nav-label">Recent Sessions</div>
-          {sessions.length === 0 ? (
+          {sessionsLoading ? (
+            <p style={{ padding: "4px 11px", fontSize: 12, color: "var(--nav-text-muted)" }}>
+              Loading sessions…
+            </p>
+          ) : sessions.length === 0 ? (
             <p style={{ padding: "4px 11px", fontSize: 12, color: "var(--nav-text-muted)" }}>
               No saved sessions yet
             </p>
@@ -247,7 +248,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               return (
                 <Link key={s.id} href={href} onClick={closeNav} className={`nav-link ${active ? "active" : ""}`}>
                   <IconMessage size={14} style={{ flexShrink: 0, opacity: 0.72 }} />
-                  <span className="nav-session-title">{s.title}</span>
+                  <span className="nav-session-title" title={`${s.title} · ${formatTimestamp(s.created_at)}`}>
+                    {s.title}
+                  </span>
                 </Link>
               );
             })
@@ -264,27 +267,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <strong>
               <span className="status-dot" style={{ background: statusDotColor }} aria-hidden="true" />
               <span>
-                {mode === "checking"
-                  ? "Connecting…"
-                  : connectionError && !health
-                    ? "Backend Disconnected"
-                    : isPg
-                      ? "Live Research Engine"
-                      : mode === "live"
-                        ? "Fixture API Mode"
-                        : "Demo · Synthetic"}
+                {connectionState === "checking"
+                  ? "Checking connection…"
+                  : connectionState === "unavailable"
+                    ? "Backend Unavailable"
+                    : connectionState === "auth_required"
+                      ? "Authorization Required"
+                      : connectionState === "connected_live"
+                        ? "Live Research Engine"
+                        : connectionState === "connected_fixture"
+                          ? "Fixture API Mode"
+                          : "Demo · Synthetic"}
               </span>
             </strong>
             <span>
-              {mode === "checking"
+              {connectionState === "checking"
                 ? "Checking local backend and data provider status."
-                : connectionError && !health
+                : connectionState === "unavailable"
                   ? "Connection failed. Click to retry or switch to Demo mode."
-                  : isPg
-                    ? "Connected to local storage and market feed. Configure in Settings."
-                    : mode === "live"
-                      ? "Connected to local fixture API. Configure in Settings."
-                      : "Offline browser fixtures active. Click to connect live data."}
+                  : connectionState === "auth_required"
+                    ? "Upstox authorization required. Review connection in Settings."
+                    : connectionState === "connected_live"
+                      ? "Connected to local storage and market feed. Configure in Settings."
+                      : connectionState === "connected_fixture"
+                        ? "Connected to local fixture API. Configure in Settings."
+                        : "Offline browser fixtures active. Click to connect live data."}
             </span>
           </Link>
         </div>

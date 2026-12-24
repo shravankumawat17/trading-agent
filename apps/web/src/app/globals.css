@@ -1356,6 +1356,12 @@ p {
   gap: 4px;
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.tabs-bar::-webkit-scrollbar {
+  display: none;
 }
 
 .tab-btn {
@@ -2754,6 +2760,22 @@ html.lenis body {
     border-radius: var(--radius-md);
     border: 1px solid var(--border);
     background: var(--bg-surface);
+  }
+  .watchlist-mobile-card .btn {
+    min-height: 40px;
+  }
+  .tabs-bar {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 2px;
+  }
+  .tab-btn {
+    padding: 8px 10px;
+    font-size: 12.5px;
+  }
+  .hero-robot-pedestal {
+    height: 260px;
+    min-height: 240px;
   }
 }
 .auto-animate-list tbody tr {

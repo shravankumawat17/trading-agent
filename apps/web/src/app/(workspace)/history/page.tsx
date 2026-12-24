@@ -8,7 +8,7 @@ import { formatTimestamp } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace-context";
 
 export default function HistoryPage() {
-  const { sessions, mode } = useWorkspace();
+  const { sessions, sessionsLoading, mode, connectionState } = useWorkspace();
   const [query, setQuery] = useState("");
 
   const filtered = useMemo(() => {
@@ -49,7 +49,12 @@ export default function HistoryPage() {
       </div>
 
       <section className="card stack" aria-label="Saved research sessions">
-        {filtered.length === 0 ? (
+        {sessionsLoading || connectionState === "checking" ? (
+          <div className="banner banner-info" role="status">
+            <strong>Loading saved sessions…</strong>
+            <span>Fetching your research history from the backend.</span>
+          </div>
+        ) : filtered.length === 0 ? (
           <p className="muted small" style={{ textAlign: "center", padding: 20 }}>
             {sessions.length === 0
               ? "No saved research sessions yet. Start a new research request to begin."
@@ -77,11 +82,14 @@ export default function HistoryPage() {
                 <div className="stack" style={{ gap: 2, minWidth: 0 }}>
                   <strong style={{ fontSize: 14 }}>{s.title}</strong>
                   <span className="small muted">
-                    {formatTimestamp(s.created_at)} · <span className="mono">{s.id}</span>
+                    Created {formatTimestamp(s.created_at)}
                   </span>
                 </div>
                 <div className="row">
-                  <Badge label={mode === "live" ? "API" : "Demo"} tone={mode === "live" ? "info" : "warning"} />
+                  <Badge
+                    label={connectionState === "connected_live" ? "Saved" : mode === "live" ? "API" : "Demo"}
+                    tone={connectionState === "connected_live" ? "positive" : mode === "live" ? "info" : "warning"}
+                  />
                   <IconChevronRight size={16} style={{ color: "var(--text-muted)" }} />
                 </div>
               </Link>

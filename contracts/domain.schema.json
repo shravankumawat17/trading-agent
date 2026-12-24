@@ -447,6 +447,30 @@
           ],
           "default": null,
           "title": "Value"
+        },
+        "verification_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Verification Notes",
+          "type": "array"
+        },
+        "verification_status": {
+          "anyOf": [
+            {
+              "enum": [
+                "verified",
+                "unverified",
+                "rejected"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verification Status"
         }
       },
       "required": [

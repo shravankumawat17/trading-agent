@@ -99,6 +99,11 @@ def publish_report(
             )
         )
         for claim in report.claims:
+            per_claim_status = (
+                claim.verification_status
+                or verification.claim_statuses.get(claim.claim_id)
+                or ("verified" if (verification.passed and claim.kind in ("observed", "calculated")) else "unverified")
+            )
             conn.execute(
                 insert(claims_table).values(
                     id=f"{run_id}:v{report.version}:{claim.claim_id}",
@@ -109,7 +114,7 @@ def publish_report(
                     text=claim.text,
                     evidence_ids=claim.evidence_ids,
                     calculation_ids=claim.calculation_ids,
-                    verification_status="verified" if verification.passed else "unverified",
+                    verification_status=per_claim_status,
                 )
             )
         seq = conn.execute(

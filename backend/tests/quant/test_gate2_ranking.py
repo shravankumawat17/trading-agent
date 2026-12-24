@@ -111,8 +111,8 @@ def test_gate2_factor_change_and_id_swap_invariance():
         "searched": 2,
         "quoted": 2,
         "eligible": 2,
+        "with_any_history": 2,
         "sufficient_history": 2,
-        "investigated": 2,
         "ranked": 2,
         "data_limited": 0,
         "excluded": 0,
@@ -170,7 +170,7 @@ def test_gate2_mixed_freshness_fees_near_limit_and_cash_retention():
     # Mixed freshness: STALE is data_limited, NEAR_FEE (908 + 10 = 918 > 915) excluded, FIT (900 + 10 = 910 <= 915) eligible
     snap = _make_snapshot(
         {
-            "FIT": [Decimal(880), Decimal(900)],
+            "FIT": [Decimal(880 + i * 2) for i in range(11)],
             "NEAR_FEE": [Decimal(900), Decimal(908)],
             "STALE": [Decimal(500), Decimal(505)],
         },

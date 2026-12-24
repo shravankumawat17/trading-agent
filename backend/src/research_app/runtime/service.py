@@ -417,6 +417,7 @@ class IntegratedService:
         observations: list[Any] | None = None,
         actual_usage: Any = None,
         snapshot_cutoff: datetime | None = None,
+        extra_artifacts: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         """Atomically enforce lease fence, complete task, and persist evidence/stage artifacts."""
         from sqlalchemy import update
@@ -438,6 +439,9 @@ class IntegratedService:
             if observations:
                 self.save_evidence_for_snapshot(lease.run_id, observations, conn=conn)
             self.put_stage_artifact(lease.run_id, artifact_key, artifact_payload, now, conn=conn)
+            if extra_artifacts:
+                for ek, epayload in extra_artifacts.items():
+                    self.put_stage_artifact(lease.run_id, ek, epayload, now, conn=conn)
 
     def get_stage_artifact(self, run_id: str, artifact_key: str) -> dict[str, Any] | None:
         with self.engine.connect() as conn:

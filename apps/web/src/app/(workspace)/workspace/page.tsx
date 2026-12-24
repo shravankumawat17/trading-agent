@@ -23,8 +23,9 @@ import { useWorkspace } from "@/lib/workspace-context";
 const PAGE_SIZE = 50;
 
 export default function WorkspaceOverviewPage() {
-  const { mode, health, sessions } = useWorkspace();
+  const { mode, connectionState, health, sessions, sessionsLoading } = useWorkspace();
   const [valuation, setValuation] = useState<PortfolioValuation | null>(null);
+  const [portfolioLoading, setPortfolioLoading] = useState(true);
   const [portfolioError, setPortfolioError] = useState<string | null>(null);
   const [familyFilter, setFamilyFilter] = useState<"all" | AssetType>("all");
   const [exchangeFilter, setExchangeFilter] = useState<"all" | "NSE" | "BSE">("all");
@@ -51,18 +52,27 @@ export default function WorkspaceOverviewPage() {
   useEffect(() => {
     let active = true;
     setPortfolioError(null);
+    if (mode === "checking") {
+      setPortfolioLoading(true);
+      return;
+    }
     if (mode === "demo") {
       setValuation(demoAdapter.getPortfolioValuation().valuation);
       setEntryCount(demoAdapter.getEntries().length);
+      setPortfolioLoading(false);
       return;
     }
 
+    setPortfolioLoading(true);
     (async () => {
       try {
         let pid: string | null = null;
         const pListRes = await fetch("/api/v1/portfolios", { cache: "no-store" });
         if (!pListRes.ok) {
-          if (active) setPortfolioError(`Portfolios unavailable (HTTP ${pListRes.status})`);
+          if (active) {
+            setPortfolioError(`Portfolios unavailable (HTTP ${pListRes.status})`);
+            setPortfolioLoading(false);
+          }
           return;
         }
         const pData = (await pListRes.json()) as { items?: Array<{ id: string }> };
@@ -71,9 +81,13 @@ export default function WorkspaceOverviewPage() {
         } else if (active) {
           setValuation(null);
           setEntryCount(0);
+          setPortfolioLoading(false);
           return;
         }
-        if (!pid) return;
+        if (!pid) {
+          if (active) setPortfolioLoading(false);
+          return;
+        }
         const client = createApiClient();
         const [sumRes, tlRes] = await Promise.all([
           client.GET("/api/v1/portfolios/{portfolio_id}/summary", {
@@ -97,6 +111,8 @@ export default function WorkspaceOverviewPage() {
           setEntryCount(0);
           setPortfolioError(err instanceof Error ? err.message : "Portfolio service unreachable");
         }
+      } finally {
+        if (active) setPortfolioLoading(false);
       }
     })();
 
@@ -123,11 +139,17 @@ export default function WorkspaceOverviewPage() {
         <div className="page-header-copy">
           <h1>Indian Market &amp; Research Overview</h1>
           <p className="small muted">
-            {isPg
-              ? `Connected to local PostgreSQL · ${isUpstox ? `Upstox (${health?.upstox_status ?? "checking"})` : "Synthetic catalog"}`
-              : mode === "live"
-                ? "Live API mode selected — check backend connection status in Settings."
-                : "Offline Demo mode active. Switch to Live API in Settings to connect to PostgreSQL."}
+            {connectionState === "checking"
+              ? "Checking backend and data provider connection…"
+              : connectionState === "connected_live"
+                ? `Connected to local PostgreSQL · ${isUpstox ? "Upstox (connected)" : "Local synthetic catalog"}`
+                : connectionState === "auth_required"
+                  ? `Connected to local PostgreSQL · Upstox authorization required (${health?.upstox_status ?? "check"})`
+                  : connectionState === "connected_fixture"
+                    ? "Connected to local Fixture API · Synthetic catalog active."
+                    : connectionState === "unavailable"
+                      ? "Backend API unavailable. Retry connection or switch to Demo mode in Settings."
+                      : "Confirmed Demo mode active (synthetic fixtures). Switch to Live API in Settings."}
           </p>
         </div>
         <div className="page-actions">
@@ -492,24 +514,42 @@ export default function WorkspaceOverviewPage() {
             </span>
             <Badge
               label={
-                mode === "demo"
-                  ? "Demo Sample"
-                  : valuation && !valuation.synthetic
-                    ? "Live Marks"
-                    : entryCount === 0
-                      ? "Empty"
-                      : "Unavailable"
+                connectionState === "checking" || portfolioLoading
+                  ? "Loading…"
+                  : connectionState === "unavailable"
+                    ? "Unavailable"
+                    : mode === "demo"
+                      ? "Demo Sample"
+                      : valuation && !valuation.synthetic
+                        ? "Live Marks"
+                        : entryCount === 0
+                          ? "Empty"
+                          : "Unavailable"
               }
-              tone={valuation && !valuation.synthetic ? "positive" : "neutral"}
+              tone={
+                connectionState === "checking" || portfolioLoading
+                  ? "neutral"
+                  : valuation && !valuation.synthetic
+                    ? "positive"
+                    : "neutral"
+              }
             />
           </div>
 
           <div className="stack" style={{ gap: 6 }}>
             <div className="tabular" style={{ fontSize: "clamp(28px, 3vw, 38px)", fontWeight: 600, letterSpacing: "-0.035em", lineHeight: 1.08, color: "#ffffff" }}>
-              {valuation ? formatInr(valuation.market_value_inr) : entryCount === 0 && mode === "live" ? "No portfolio yet" : "Valuation unavailable"}
+              {connectionState === "checking" || portfolioLoading
+                ? "Loading portfolio…"
+                : valuation
+                  ? formatInr(valuation.market_value_inr)
+                  : entryCount === 0 && mode === "live" && !portfolioError
+                    ? "No portfolio yet"
+                    : "Valuation unavailable"}
             </div>
             <div className="row" style={{ gap: 14 }}>
-              {valuation ? (
+              {connectionState === "checking" || portfolioLoading ? (
+                <span className="small muted">Fetching portfolio summary and latest marks…</span>
+              ) : valuation ? (
                 <>
                   <span className="small tabular muted">
                     Cost basis: {formatInr(valuation.cost_basis_inr)}
@@ -535,7 +575,9 @@ export default function WorkspaceOverviewPage() {
 
           <div className="row-between" style={{ paddingTop: 14, borderTop: "1px solid rgba(255,255,255,0.14)" }}>
             <span className="small muted">
-              {entryCount} recorded {entryCount === 1 ? "entry" : "entries"} · Read-only ledger
+              {connectionState === "checking" || portfolioLoading
+                ? "Checking recorded entries…"
+                : `${entryCount} recorded ${entryCount === 1 ? "entry" : "entries"} · Read-only ledger`}
             </span>
             <Link
               href="/portfolio"
@@ -549,7 +591,13 @@ export default function WorkspaceOverviewPage() {
                 textDecoration: "none",
               }}
             >
-              <span>{entryCount === 0 && mode === "live" ? "Create portfolio" : "Inspect ledger"}</span>
+              <span>
+                {connectionState === "checking" || portfolioLoading
+                  ? "Open portfolio"
+                  : entryCount === 0 && mode === "live"
+                    ? "Create portfolio"
+                    : "Inspect ledger"}
+              </span>
               <IconArrowRight size={14} />
             </Link>
           </div>
@@ -560,34 +608,46 @@ export default function WorkspaceOverviewPage() {
             <h2>Market &amp; AI Status</h2>
             <Badge
               label={
-                isPg
-                  ? isUpstox && health?.upstox_status !== "connected"
-                    ? `Upstox: ${health?.upstox_status ?? "check"}`
-                    : "Connected"
-                  : mode === "live"
-                    ? health
-                      ? "Fixture API"
-                      : "Disconnected"
-                    : "Demo Mode"
+                connectionState === "checking"
+                  ? "Checking…"
+                  : connectionState === "connected_live"
+                    ? "Connected"
+                    : connectionState === "auth_required"
+                      ? `Upstox: ${health?.upstox_status ?? "auth required"}`
+                      : connectionState === "connected_fixture"
+                        ? "Fixture API"
+                        : connectionState === "unavailable"
+                          ? "Unavailable"
+                          : "Demo Mode"
               }
               tone={
-                isPg
-                  ? isUpstox && health?.upstox_status !== "connected"
-                    ? "warning"
-                    : "positive"
-                  : mode === "live"
-                    ? health
-                      ? "info"
-                      : "negative"
-                    : "warning"
+                connectionState === "checking"
+                  ? "neutral"
+                  : connectionState === "connected_live"
+                    ? "positive"
+                    : connectionState === "auth_required"
+                      ? "warning"
+                      : connectionState === "connected_fixture"
+                        ? "info"
+                        : connectionState === "unavailable"
+                          ? "negative"
+                          : "warning"
               }
             />
           </div>
 
           <p className="small muted" style={{ margin: 0 }}>
-            {isUpstox
-              ? "Quotes and daily history are read from your authorized Upstox connection. Restricted data stays on local inference."
-              : "Operating on offline synthetic fixtures. Connect Upstox in Settings for live market quotes."}
+            {connectionState === "checking"
+              ? "Checking backend availability, storage, and data provider entitlements…"
+              : connectionState === "auth_required"
+                ? "Upstox authorization is required or expired. Check provider status in Settings."
+                : connectionState === "unavailable"
+                  ? "Local backend is unreachable. Start the server or switch to Demo mode in Settings."
+                  : isUpstox
+                    ? "Quotes and daily history are read from your authorized Upstox connection. Restricted data stays on local inference."
+                    : connectionState === "connected_fixture"
+                      ? "Connected to local Fixture API (synthetic records). Configure live providers in Settings."
+                      : "Operating on confirmed Demo mode (synthetic fixtures). Connect Upstox in Settings for live market quotes."}
           </p>
 
           <details style={{ fontSize: 12.5 }}>
@@ -639,7 +699,12 @@ export default function WorkspaceOverviewPage() {
           </Link>
         </div>
 
-        {sessions.length === 0 ? (
+        {sessionsLoading || connectionState === "checking" ? (
+          <div className="banner banner-info" role="status">
+            <strong>Loading research sessions…</strong>
+            <span>Fetching your saved sessions from the backend.</span>
+          </div>
+        ) : sessions.length === 0 ? (
           <div className="banner banner-info">
             <strong>No sessions recorded yet</strong>
             <span>Launch a new research request to create your first session and run report.</span>
@@ -666,11 +731,11 @@ export default function WorkspaceOverviewPage() {
                 <div className="stack" style={{ gap: 2, minWidth: 0 }}>
                   <strong style={{ fontSize: 14 }}>{s.title}</strong>
                   <span className="small muted">
-                    {formatTimestamp(s.created_at)} · <span className="mono">{s.id}</span>
+                    Created {formatTimestamp(s.created_at)}
                   </span>
                 </div>
                 <div className="row" style={{ flexShrink: 0 }}>
-                  <Badge label={isPg ? "PostgreSQL" : mode === "live" ? "API" : "Demo"} tone={isPg ? "positive" : mode === "live" ? "info" : "warning"} />
+                  <Badge label={isPg ? "Saved" : mode === "live" ? "API" : "Demo"} tone={isPg ? "positive" : mode === "live" ? "info" : "warning"} />
                   <IconChevronRight size={16} style={{ color: "var(--text-muted)" }} />
                 </div>
               </Link>

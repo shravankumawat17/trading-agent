@@ -27,6 +27,7 @@ export default function PortfolioPage() {
   const [valuationNote, setValuationNote] = useState<string | null>(null);
   const [portfoliosList, setPortfoliosList] = useState<Array<{ id: string; title: string }>>([]);
   const [activePortfolioId, setActivePortfolioId] = useState<string>("");
+  const [portfolioLoading, setPortfolioLoading] = useState(true);
   const [instrumentId, setInstrumentId] = useState("");
   const [kind, setKind] = useState<PortfolioEntry["kind"]>("buy");
   const [quantity, setQuantity] = useState("");
@@ -55,14 +56,20 @@ export default function PortfolioPage() {
 
   const loadPortfolio = useCallback(async () => {
     setError(null);
+    if (mode === "checking") {
+      setPortfolioLoading(true);
+      return;
+    }
     if (mode === "demo") {
       setEntries(demoAdapter.getEntries());
       const res = demoAdapter.getPortfolioValuation();
       setValuation(res.valuation);
       setValuationNote(res.note ?? null);
+      setPortfolioLoading(false);
       return;
     }
 
+    setPortfolioLoading(true);
     const client = createApiClient();
     try {
       let pid = activePortfolioId;
@@ -104,6 +111,8 @@ export default function PortfolioPage() {
     } catch (err) {
       const parsed = parseApiError(err, 0);
       setError(`${parsed.code}: ${parsed.message}`);
+    } finally {
+      setPortfolioLoading(false);
     }
   }, [mode, activePortfolioId]);
 
@@ -260,7 +269,12 @@ export default function PortfolioPage() {
         </div>
       </div>
 
-      {mode !== "demo" && !activePortfolioId ? (
+      {mode === "checking" || portfolioLoading ? (
+        <div className="banner banner-info" role="status">
+          <strong>Loading portfolio ledger…</strong>
+          <span>Checking recorded transactions and latest valuation marks.</span>
+        </div>
+      ) : mode !== "demo" && !activePortfolioId ? (
         <section className="card stack" style={{ maxWidth: 540, padding: 24 }} aria-label="Create your first portfolio">
           <h2 style={{ fontSize: 18 }}>Create a portfolio to track manual fills</h2>
           <p className="small muted">

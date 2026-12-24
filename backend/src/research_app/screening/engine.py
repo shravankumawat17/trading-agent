@@ -130,7 +130,28 @@ def compute_factor_scores(
     data_limited_count = sum(1 for d in decisions if d.status == "data_limited")
     excluded_count = sum(1 for d in decisions if d.status == "excluded")
     sufficient_history_count = 0
-    investigated_count = 0
+    with_any_history_count = 0
+    instrument_coverage: dict[str, dict[str, Any]] = {}
+
+    obs_by_inst: dict[str, list[Any]] = {}
+    for o in snapshot.observations:
+        obs_by_inst.setdefault(o.instrument_id, []).append(o)
+
+    for inst in snapshot.instruments:
+        i_obs = obs_by_inst.get(inst.instrument_id, [])
+        q_obs = next((o for o in i_obs if o.kind in {"quote", "nav"}), None)
+        c_obs = [o for o in i_obs if o.kind == "candle" and o.value is not None and o.status == DataStatus.OK]
+        latest_obs = c_obs[-1] if c_obs else q_obs
+        instrument_coverage[inst.instrument_id] = {
+            "source_ids": sorted({o.evidence.source_id for o in i_obs}),
+            "quote_status": q_obs.status.value if q_obs else "missing",
+            "history_bars": len(c_obs),
+            "available_at": latest_obs.available_at.isoformat() if latest_obs and latest_obs.available_at else None,
+            "retrieved_at": latest_obs.retrieved_at.isoformat() if latest_obs else None,
+            "rights": latest_obs.evidence.rights.model_dump(mode="json") if latest_obs else None,
+            "rankable": False,
+            "missing_inputs": ["fundamentals", "peers", "news_catalysts"],
+        }
 
     for dec in decisions:
         if not dec.eligible:
@@ -157,9 +178,13 @@ def compute_factor_scores(
         missing: list[str] = []
         has_sufficient_history = len(closes) >= min_bars
         if len(closes) > 0:
-            investigated_count += 1
+            with_any_history_count += 1
         if has_sufficient_history:
             sufficient_history_count += 1
+            if dec.instrument_id in instrument_coverage:
+                instrument_coverage[dec.instrument_id]["rankable"] = True
+        elif dec.instrument_id in instrument_coverage:
+            instrument_coverage[dec.instrument_id]["missing_inputs"].append("sufficient_price_history")
 
         if has_sufficient_history:
             start_idx = max(0, len(closes) - 1 - lookback_bars)
@@ -285,12 +310,13 @@ def compute_factor_scores(
             "searched": searched,
             "quoted": quoted,
             "eligible": eligible_count,
+            "with_any_history": with_any_history_count,
             "sufficient_history": sufficient_history_count,
-            "investigated": investigated_count,
-            "ranked": len(scores),
+            "ranked": sufficient_history_count,
             "data_limited": data_limited_count,
             "excluded": excluded_count,
         },
+        "instrument_coverage": instrument_coverage,
     }
     return scores, features, metadata
 
@@ -352,12 +378,31 @@ def rank_candidates(
     factor_scores: dict[str, Decimal] | None = None,
     *,
     features: dict[str, FeatureResult] | None = None,
+    allow_reduced_coverage: bool = False,
 ) -> list[CandidateDecision]:
-    """Deterministic ordinal ranking of eligible candidates with coverage + instrument_id tie-break."""
+    """Deterministic ordinal ranking of rankable candidates.
+
+    When `features` is provided and `allow_reduced_coverage=False`, only candidates meeting
+    the minimum history threshold (`sufficient_history == 1`) receive a rank and `shortlisted`
+    status; insufficient-history candidates remain `eligible` with `rank=None` and
+    `reason_code='INSUFFICIENT_HISTORY_FOR_RANKING'`.
+    """
     scores = factor_scores or {}
     feat_map = features or {}
     eligible = [d for d in decisions if d.eligible]
     non_eligible = [d for d in decisions if not d.eligible]
+
+    if features is not None and not allow_reduced_coverage:
+        rankable = [
+            d
+            for d in eligible
+            if (feat_map.get(d.instrument_id) is not None)
+            and int(feat_map[d.instrument_id].values.get("sufficient_history") or 0) == 1
+        ]
+        unrankable = [d for d in eligible if d not in rankable]
+    else:
+        rankable = eligible
+        unrankable = []
 
     def _sort_key(d: CandidateDecision) -> tuple[int, Decimal, Decimal, str]:
         feat = feat_map.get(d.instrument_id)
@@ -365,9 +410,9 @@ def rank_candidates(
         bars = (feat.values.get("history_bars") or Decimal(0)) if feat else Decimal(0)
         return (0 if suff else 1, -scores.get(d.instrument_id, Decimal(0)), -bars, d.instrument_id)
 
-    eligible_sorted = sorted(eligible, key=_sort_key)
+    rankable_sorted = sorted(rankable, key=_sort_key)
     ranked: list[CandidateDecision] = []
-    for idx, dec in enumerate(eligible_sorted, start=1):
+    for idx, dec in enumerate(rankable_sorted, start=1):
         ranked.append(
             dec.model_copy(
                 update={
@@ -375,6 +420,18 @@ def rank_candidates(
                     "rank": idx,
                     "score": scores.get(dec.instrument_id, Decimal(0)),
                     "status": "shortlisted",
+                }
+            )
+        )
+    for dec in sorted(unrankable, key=lambda d: d.instrument_id):
+        ranked.append(
+            dec.model_copy(
+                update={
+                    "stage": Stage.FEATURE_SCREEN,
+                    "rank": None,
+                    "score": None,
+                    "status": "eligible",
+                    "reason_code": "INSUFFICIENT_HISTORY_FOR_RANKING",
                 }
             )
         )

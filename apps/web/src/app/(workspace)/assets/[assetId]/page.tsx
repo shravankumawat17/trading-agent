@@ -46,6 +46,7 @@ export default function AssetWorkspacePage() {
     total: watchlistTotal,
     page: watchlistCurrentPage,
     totalPages: watchlistTotalPages,
+    loading: watchlistLoading,
   } = usePaginatedInstruments({
     q: watchlistQuery,
     assetType: universeFilter,
@@ -150,10 +151,22 @@ export default function AssetWorkspacePage() {
         <div className="page-header-copy">
           <h1>{meta?.name ?? assetId}</h1>
           <p className="small muted">
-            {meta ? ASSET_TYPE_LABELS[meta.asset_type] : mode === "live" ? "Indian market instrument" : "Synthetic instrument"}
+            {meta
+              ? ASSET_TYPE_LABELS[meta.asset_type]
+              : mode === "checking"
+                ? "Checking connection…"
+                : mode === "live"
+                  ? "Indian market instrument"
+                  : "Synthetic instrument"}
             {meta?.symbol ? ` · ${meta.symbol}` : ""}
             {" · "}
-            {seriesLoading ? "Loading historical series…" : series ? `As of ${formatTimestamp(series.as_of)}` : error ? "Series unavailable" : "No series returned"}
+            {mode === "checking" || seriesLoading
+              ? "Loading historical series…"
+              : series
+                ? `As of ${formatTimestamp(series.as_of)}`
+                : error
+                  ? "Series unavailable"
+                  : "No series returned"}
           </p>
         </div>
         <div className="page-actions">
@@ -163,10 +176,12 @@ export default function AssetWorkspacePage() {
             </span>
           ) : (
             <span className="small muted" style={{ marginRight: 4 }}>
-              {seriesLoading ? "Loading quote…" : "Quote unavailable"}
+              {mode === "checking" || seriesLoading ? "Loading quote…" : "Quote unavailable"}
             </span>
           )}
-          {meta && meta.change_label !== "—" ? (
+          {mode === "checking" || (seriesLoading && !meta) ? (
+            <Badge label="Loading quote…" tone="neutral" />
+          ) : meta && meta.change_label !== "—" ? (
             <Badge
               label={
                 meta.change_dir === "up"
@@ -200,7 +215,7 @@ export default function AssetWorkspacePage() {
       <div className="filter-pills" role="tablist" aria-label="Filter fixture universe by asset family">
         {(
           [
-            ["all", `All instruments (${watchlistTotal.toLocaleString("en-IN")})`],
+            ["all", `All instruments (${watchlistLoading ? "…" : watchlistTotal.toLocaleString("en-IN")})`],
             ["equity", "Equities"],
             ["etf", "ETFs"],
             ["open_end_fund", "Mutual Funds"],
@@ -469,12 +484,23 @@ export default function AssetWorkspacePage() {
         <aside className="card card-tight stack" aria-label="Fixture universe watchlist">
           <div className="row-between">
             <h2 style={{ fontSize: 14 }}>Instrument universe</h2>
-            <Badge label={mode === "demo" ? "Synthetic" : "Provider catalog"} tone="neutral" />
+            <Badge
+              label={
+                mode === "checking"
+                  ? "Checking…"
+                  : mode === "demo"
+                    ? "Synthetic"
+                    : "Provider catalog"
+              }
+              tone="neutral"
+            />
           </div>
           <p className="small muted">
-            {mode === "demo"
-              ? "Canonical synthetic examples"
-              : `${watchlistTotal.toLocaleString("en-IN")} authorized NSE/BSE identities.`}
+            {mode === "checking" || watchlistLoading
+              ? "Loading instrument catalog…"
+              : mode === "demo"
+                ? "Canonical synthetic examples"
+                : `${watchlistTotal.toLocaleString("en-IN")} authorized NSE/BSE identities.`}
           </p>
           <input
             type="search"

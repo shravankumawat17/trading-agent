@@ -1,20 +1,44 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AssetSeries } from "@/api/client-wrapper/types";
 import { formatInr, formatShortDate, formatTimestamp } from "@/lib/format";
 
 export function AssetChart({ series }: { series: AssetSeries }) {
   const [rangeLimit, setRangeLimit] = useState<number>(0); // 0 = all
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [isCompact, setIsCompact] = useState<boolean>(false);
 
-  const width = 720;
-  const height = series.series_type === "candles" ? 290 : 250;
-  const pad = { top: 20, right: 20, bottom: 38, left: 68 };
+  useEffect(() => {
+    const update = () => setIsCompact(window.innerWidth < 600);
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+
+  const width = isCompact ? 360 : 720;
+  const height = isCompact
+    ? series.series_type === "candles"
+      ? 268
+      : 228
+    : series.series_type === "candles"
+      ? 290
+      : 250;
+  const pad = {
+    top: 18,
+    right: isCompact ? 10 : 20,
+    bottom: 36,
+    left: isCompact ? 54 : 68,
+  };
   const plotW = width - pad.left - pad.right;
-  const plotH = series.series_type === "candles" ? 178 : height - pad.top - pad.bottom;
+  const plotH =
+    series.series_type === "candles"
+      ? isCompact
+        ? 162
+        : 178
+      : height - pad.top - pad.bottom;
   const volTop = pad.top + plotH + 14;
-  const volH = 42;
+  const volH = isCompact ? 36 : 42;
 
   if (series.series_type === "nav") {
     const allPoints = series.nav ?? [];

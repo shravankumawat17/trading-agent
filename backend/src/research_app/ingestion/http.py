@@ -9,6 +9,7 @@ redacted from error text; they are never logged or embedded in exceptions.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import random
 import time
 from collections import deque
@@ -109,6 +110,7 @@ class ProviderHTTPClient:
         sleep: Callable[[float], Awaitable[None]] | None = None,
         jitter: Callable[[], float] | None = None,
         should_cancel: Callable[[], bool] | None = None,
+        before_request: Callable[[], Awaitable[Any] | Any] | None = None,
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
@@ -133,6 +135,7 @@ class ProviderHTTPClient:
         self._sleep = sleep or asyncio.sleep
         self._jitter = jitter or (lambda: 0.5 + random.random() * 0.5)
         self._should_cancel = should_cancel
+        self._before_request = before_request
         self._client = httpx.AsyncClient(transport=transport, timeout=timeout_seconds)
         self.request_count = 0
         self.succeeded_count = 0
@@ -215,6 +218,10 @@ class ProviderHTTPClient:
             while attempts < self._max_attempts:
                 if self._should_cancel is not None and self._should_cancel():
                     raise CancelledIngestionError("provider request cancelled before attempt")
+                if self._before_request is not None:
+                    hook_res = self._before_request()
+                    if inspect.isawaitable(hook_res):
+                        await hook_res
                 attempts += 1
                 if attempts > 1:
                     self.retry_count += 1

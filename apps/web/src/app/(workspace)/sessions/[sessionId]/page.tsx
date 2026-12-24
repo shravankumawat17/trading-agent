@@ -183,6 +183,9 @@ export default function SessionPage() {
   const [runEvents, setRunEvents] = useState<RunEvent[]>([]);
   const [workerTasks, setWorkerTasks] = useState<WorkerTaskRow[]>([]);
   const [sessionTitle, setSessionTitle] = useState("Research Session");
+  const [sessionCreatedAt, setSessionCreatedAt] = useState<string | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(true);
+  const [sessionLoadError, setSessionLoadError] = useState<string | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
@@ -229,25 +232,40 @@ export default function SessionPage() {
   }, [queuedPrompts]);
 
   const loadSession = useCallback(async () => {
+    if (mode === "checking") {
+      setSessionLoading(true);
+      return;
+    }
+    setSessionLoadError(null);
     if (mode === "demo") {
       const s = demoAdapter.getSession(sessionId);
-      if (s) setSessionTitle(s.title);
+      if (s) {
+        setSessionTitle(s.title);
+        setSessionCreatedAt(s.created_at);
+      }
       const loadedMsgs = demoAdapter.getMessages(sessionId);
       const loadedRuns = demoAdapter.listSessionRuns(sessionId);
       setMessages(loadedMsgs);
       setRuns(loadedRuns);
       if (loadedRuns[0]) setRunEvents(demoAdapter.getEvents(loadedRuns[0].id));
+      setSessionLoading(false);
       return;
     }
 
     const match = sessions.find((s) => s.id === sessionId);
-    if (match) setSessionTitle(match.title);
+    if (match) {
+      setSessionTitle(match.title);
+      setSessionCreatedAt(match.created_at);
+    }
 
     try {
       const [mRes, rRes] = await Promise.all([
         fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, { cache: "no-store" }),
         fetch(`/api/v1/sessions/${encodeURIComponent(sessionId)}/runs`, { cache: "no-store" }),
       ]);
+      if (!mRes.ok && !rRes.ok) {
+        setSessionLoadError(`Unable to load session (HTTP ${mRes.status || rRes.status}).`);
+      }
       if (mRes.ok) {
         const data = (await mRes.json()) as { items?: ApiMessageRow[] };
         setMessages(
@@ -284,7 +302,9 @@ export default function SessionPage() {
         }
       }
     } catch {
-      // Keep current state on transient poll error
+      setSessionLoadError("Network error while loading saved session state.");
+    } finally {
+      setSessionLoading(false);
     }
   }, [mode, sessionId, sessions]);
 
@@ -692,8 +712,13 @@ export default function SessionPage() {
               <h1 style={{ fontSize: 16, lineHeight: 1.2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
                 {sessionTitle}
               </h1>
-              <span className="small muted mono" style={{ fontSize: 11 }}>
-                {mode === "demo" ? "Synthetic fixture session" : sessionId}
+              <span className="small muted" style={{ fontSize: 11.5 }}>
+                {mode === "demo"
+                  ? "Synthetic fixture session"
+                  : sessionCreatedAt
+                    ? `Saved session · ${formatTimestamp(sessionCreatedAt)}`
+                    : "Saved research session"}
+                {activeRun ? ` · Run v${activeRun.version} (${runStatusMeta(activeRun.status).label})` : ""}
               </span>
             </div>
           </div>
@@ -729,10 +754,102 @@ export default function SessionPage() {
             </section>
           )}
 
-          {messages.length === 0 ? (
+          {sessionLoading ? (
+            <div className="banner banner-info" role="status">
+              <strong>Loading session &amp; research status…</strong>
+              <span>Fetching saved messages, research runs, and committed events.</span>
+            </div>
+          ) : sessionLoadError ? (
+            <div className="banner banner-negative" role="alert">
+              <strong>Could not load saved session</strong>
+              <span>{sessionLoadError}</span>
+            </div>
+          ) : activeRun ? (
+            <section
+              className="card stack"
+              style={{ padding: "14px 16px", borderColor: activeRun.status === "FAILED" ? "var(--neg-border)" : activeRun.status === "COMPLETE" ? "var(--pos-border)" : "var(--border)" }}
+              aria-label="Latest research run status"
+            >
+              <div className="row-between" style={{ flexWrap: "wrap", gap: 10 }}>
+                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                  <Badge label={runStatusMeta(activeRun.status).label} tone={runStatusMeta(activeRun.status).tone} />
+                  <strong style={{ fontSize: 14 }}>
+                    {activeRun.status === "COMPLETE"
+                      ? `Research report v${activeRun.version} is ready`
+                      : activeRun.status === "PARTIAL"
+                        ? `Partial report v${activeRun.version} available (data limitations)`
+                        : activeRun.status === "FAILED"
+                          ? `Research run v${activeRun.version} failed`
+                          : activeRun.status === "CANCELLED"
+                            ? `Research run v${activeRun.version} was cancelled`
+                            : activeRun.status === "PAUSED"
+                              ? `Research run v${activeRun.version} is paused at ${activeRun.stage}`
+                              : `Researching · Stage: ${activeRun.stage}`}
+                  </strong>
+                </div>
+                <div className="row" style={{ gap: 8 }}>
+                  {(activeRun.status === "FAILED" || activeRun.status === "CANCELLED") && (
+                    <button type="button" className="btn btn-sm" onClick={() => setShowRevision(true)}>
+                      Retry / New Revision
+                    </button>
+                  )}
+                  <Link
+                    href={`/sessions/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(activeRun.id)}`}
+                    className={`btn btn-sm ${activeRun.status === "COMPLETE" || activeRun.status === "PARTIAL" ? "btn-primary" : ""}`}
+                  >
+                    <IconFileText size={13} />
+                    <span>
+                      {activeRun.status === "COMPLETE" || activeRun.status === "PARTIAL"
+                        ? "Open Full Report & Evidence"
+                        : "View Run Progress & Events"}
+                    </span>
+                  </Link>
+                </div>
+              </div>
+
+              {(activeRun.status === "QUEUED" || activeRun.status === "RUNNING") && (
+                <div className="small muted">
+                  {workerTasks.length > 0
+                    ? `Worker tasks: ${workerTasks.filter((t) => t.status === "SUCCEEDED").length}/${workerTasks.length} completed · ${runEvents.length} committed events.`
+                    : `Queued for durable worker execution · ${runEvents.length} committed events.`}
+                </div>
+              )}
+
+              {(activeRun.status === "FAILED" || activeRun.status === "CANCELLED") && (
+                <div className="small" style={{ color: "var(--neg-fg)" }}>
+                  {(() => {
+                    const errEv = [...runEvents].reverse().find((ev) => {
+                      const p = ev.payload as Record<string, unknown> | undefined;
+                      return Boolean(p?.message || p?.error || p?.reason || ev.event_type.includes("fail"));
+                    });
+                    const p = (errEv?.payload ?? {}) as Record<string, unknown>;
+                    const detail = p.message ?? p.error ?? p.reason;
+                    return detail
+                      ? String(detail)
+                      : "The run stopped before completing verification. Open the run progress view for event details or start a new revision.";
+                  })()}
+                </div>
+              )}
+            </section>
+          ) : messages.length > 0 ? (
+            <div className="banner banner-info" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+              <span>
+                <strong>Quick Q&amp;A session</strong> — No structured allocation report has been run in this session yet.
+              </span>
+              <button type="button" className="btn btn-sm" onClick={() => setShowRevision(true)}>
+                Start Structured Scan
+              </button>
+            </div>
+          ) : null}
+
+          {!sessionLoading && !sessionLoadError && messages.length === 0 ? (
             <div className="banner banner-info">
-              <strong>No messages yet in this session</strong>
-              <span>Ask a research question below to inspect reasoning steps, evidence lookups, and candidate decisions.</span>
+              <strong>{activeRun ? "No follow-up messages yet" : "No messages or research runs yet"}</strong>
+              <span>
+                {activeRun
+                  ? "Ask a follow-up question below about the research run above, or open the full report."
+                  : "Ask a stock question below, or click New revision above to run a structured allocation scan."}
+              </span>
             </div>
           ) : (
             messages.map((m) => {

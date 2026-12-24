@@ -81,7 +81,10 @@ def resolve_effective_cutoff(requested_as_of: datetime, *, now: datetime | None 
 
 
 async def upstox_snapshot_with_meta(
-    request: ResearchRequest, adapter: UpstoxAdapter
+    request: ResearchRequest,
+    adapter: UpstoxAdapter,
+    *,
+    effective_cutoff: datetime | None = None,
 ) -> tuple[DatasetSnapshot, dict[str, Any]]:
     """Acquire named instruments and return `(DatasetSnapshot, acquisition_meta)`."""
     supported = {AssetType.EQUITY, AssetType.ETF, AssetType.COMMODITY_ETF}
@@ -133,13 +136,15 @@ async def upstox_snapshot_with_meta(
             i.instrument_id,
         ),
     )[:20]
-    effective_cutoff = resolve_effective_cutoff(request.as_of)
-    hist_start = effective_cutoff - timedelta(days=365)
-    window_label = f"{hist_start.date().isoformat()}..{effective_cutoff.date().isoformat()}"
+    resolved_cutoff = (
+        effective_cutoff.astimezone(UTC) if effective_cutoff is not None else resolve_effective_cutoff(request.as_of)
+    )
+    hist_start = resolved_cutoff - timedelta(days=365)
+    window_label = f"{hist_start.date().isoformat()}..{resolved_cutoff.date().isoformat()}"
     observations = []
     history_failures: list[dict[str, str]] = []
     for instrument in shortlisted:
-        history = await adapter.history(instrument, hist_start, effective_cutoff, "days/1")
+        history = await adapter.history(instrument, hist_start, resolved_cutoff, "days/1")
         if history.status in {DataStatus.OK, DataStatus.PARTIAL}:
             observations.extend(history.observations)
         if history.status != DataStatus.OK:
@@ -159,14 +164,14 @@ async def upstox_snapshot_with_meta(
     observations = [
         o
         for o in observations
-        if o.available_at is not None and o.available_at <= effective_cutoff and o.observed_at <= effective_cutoff
+        if o.available_at is not None and o.available_at <= resolved_cutoff and o.observed_at <= resolved_cutoff
     ]
     if not observations:
         raise ValueError("No Upstox observations available at the requested cutoff")
     digest = hashlib.sha256("".join(sorted(o.evidence.digest for o in observations)).encode()).hexdigest()
     snapshot = DatasetSnapshot(
         snapshot_id=f"upstox:{digest[:16]}",
-        as_of=effective_cutoff,
+        as_of=resolved_cutoff,
         requested_as_of=request.as_of,
         digest=digest,
         instruments=instruments,
@@ -202,11 +207,19 @@ async def upstox_snapshot(request: ResearchRequest, adapter: UpstoxAdapter) -> D
     return snap
 
 
-def worker_snapshot_with_meta(request: ResearchRequest, fixture_data) -> tuple[DatasetSnapshot, dict[str, Any]]:
+def worker_snapshot_with_meta(
+    request: ResearchRequest,
+    fixture_data,
+    *,
+    effective_cutoff: datetime | None = None,
+    before_request: Any = None,
+) -> tuple[DatasetSnapshot, dict[str, Any]]:
     load_ignored_env_file()
     provider = os.getenv("DATA_PROVIDER", "synthetic")
     if provider == "synthetic":
         snap = fixture_data.snapshot(request)
+        if effective_cutoff is not None:
+            snap = snap.model_copy(update={"as_of": effective_cutoff.astimezone(UTC), "requested_as_of": request.as_of})
         return snap, {
             "provider": "synthetic",
             "history_window": "fixture_only",
@@ -225,8 +238,8 @@ def worker_snapshot_with_meta(request: ResearchRequest, fixture_data) -> tuple[D
         raise ValueError("Unsupported DATA_PROVIDER")
 
     async def acquire():
-        async with market_adapter() as adapter:
-            return await upstox_snapshot_with_meta(request, adapter)
+        async with market_adapter(before_request=before_request) as adapter:
+            return await upstox_snapshot_with_meta(request, adapter, effective_cutoff=effective_cutoff)
 
     return asyncio.run(acquire())
 
@@ -237,7 +250,7 @@ def worker_snapshot(request: ResearchRequest, fixture_data) -> DatasetSnapshot:
 
 
 @asynccontextmanager
-async def market_adapter():
+async def market_adapter(*, before_request: Any = None):
     load_ignored_env_file()
     if os.getenv("UPSTOX_OWNER_CONSENT") != "1":
         raise ValueError("Upstox acquisition requires UPSTOX_OWNER_CONSENT=1")
@@ -246,7 +259,11 @@ async def market_adapter():
         raise ValueError("Upstox authorization required")
     root = Path(__file__).resolve().parents[4]
     client = ProviderHTTPClient(
-        policy=UPSTOX_POLICY, token_provider=manager.get_active_token, timeout_seconds=15.0, max_attempts=2
+        policy=UPSTOX_POLICY,
+        token_provider=manager.get_active_token,
+        timeout_seconds=15.0,
+        max_attempts=2,
+        before_request=before_request,
     )
     adapter = UpstoxAdapter(client, pipeline=DataPipeline(LocalArtifactStore(root / ".local" / "upstox" / "artifacts")))
     try:

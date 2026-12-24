@@ -304,6 +304,8 @@ class Claim(StrictModel):
     observed_at: AwareDatetime | None = None
     period: str | None = None
     method: str | None = None
+    verification_status: Literal["verified", "unverified", "rejected"] | None = None
+    verification_notes: list[str] = Field(default_factory=list)
 
 
 class ToolRequest(StrictModel):

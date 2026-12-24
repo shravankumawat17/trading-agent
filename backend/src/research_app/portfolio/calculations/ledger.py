@@ -61,7 +61,10 @@ def allocate_capital(
         positions = []
     else:
         remaining = request.capital_inr
-        ranked = sorted(eligible.values(), key=lambda c: (c.rank if c.rank is not None else 9999, c.instrument_id))
+        ranked = sorted(
+            (c for c in eligible.values() if c.rank is not None and c.status == "shortlisted"),
+            key=lambda c: (c.rank if c.rank is not None else 9999, c.instrument_id),
+        )
         for cand in ranked[: request.maximum_positions]:
             price = cand.price_inr
             assert price is not None

@@ -83,25 +83,54 @@ def evaluate_ranking_walk_forward(
 
     if not price_series_by_id:
         raise ValueError("price_series_by_id cannot be empty")
-    min_len = min(len(v) for v in price_series_by_id.values())
-    split = purged_walk_forward_split(min_len, train_size=train_size, test_size=test_size, embargo=embargo)
 
-    # Align on the shortest common timeline (all series must have matching dates in the split)
-    sample_series = next(iter(price_series_by_id.values()))
-    train_start_ts = sample_series[split.train_indices[0]][0]
-    train_end_ts = sample_series[split.train_indices[-1]][0]
-    test_start_ts = sample_series[split.test_indices[0]][0]
-    test_end_ts = sample_series[split.test_indices[-1]][0]
+    from datetime import UTC
+
+    maps_by_id: dict[str, dict[datetime, Decimal]] = {}
+    for iid, pts in price_series_by_id.items():
+        if not pts:
+            raise ValueError(f"Empty price series for {iid}")
+        prev_ts: datetime | None = None
+        ts_map: dict[datetime, Decimal] = {}
+        for ts, price in pts:
+            if ts.tzinfo is None:
+                raise ValueError(f"Naive timestamp in {iid}; timezone-aware timestamps required")
+            ts_utc = ts.astimezone(UTC)
+            if prev_ts is not None:
+                if ts_utc == prev_ts:
+                    raise ValueError(f"Duplicate timestamp {ts_utc.isoformat()} in {iid}")
+                if ts_utc < prev_ts:
+                    raise ValueError(f"Out-of-order timestamp {ts_utc.isoformat()} in {iid}")
+            if price <= 0:
+                raise ValueError(f"Non-positive price in {iid} at {ts_utc.isoformat()}")
+            prev_ts = ts_utc
+            ts_map[ts_utc] = price
+        maps_by_id[iid] = ts_map
+
+    common_timestamps = sorted(set.intersection(*(set(m.keys()) for m in maps_by_id.values())))
+    required_len = train_size + embargo + test_size
+    if len(common_timestamps) < required_len:
+        raise ValueError(
+            f"Mismatched or insufficient overlapping trading dates: found {len(common_timestamps)}, need {required_len}"
+        )
+
+    split = purged_walk_forward_split(
+        len(common_timestamps), train_size=train_size, test_size=test_size, embargo=embargo
+    )
+    train_start_ts = common_timestamps[split.train_indices[0]]
+    train_end_ts = common_timestamps[split.train_indices[-1]]
+    test_start_ts = common_timestamps[split.test_indices[0]]
+    test_end_ts = common_timestamps[split.test_indices[-1]]
 
     rights = Rights(source_id="synthetic" if synthetic else "local_authorized", local_storage=True)
     instruments: list[InstrumentIdentity] = []
     observations: list[SourceObservation] = []
 
     for iid in sorted(price_series_by_id):
-        pts = price_series_by_id[iid]
+        ts_map = maps_by_id[iid]
         instruments.append(InstrumentIdentity(instrument_id=iid, name=iid, asset_type=AssetType.EQUITY, active=True))
-        # Only train_indices are visible at train_end_ts!
-        train_pts = [pts[i] for i in split.train_indices]
+        # Only common_timestamps within train_indices are visible at train_end_ts!
+        train_pts = [(common_timestamps[i], ts_map[common_timestamps[i]]) for i in split.train_indices]
         q_ts, q_price = train_pts[-1]
         q_ev = EvidenceRef(
             evidence_id=f"eval-q-{iid}",
@@ -172,9 +201,9 @@ def evaluate_ranking_walk_forward(
     ranked = [c for c in rank_candidates(filtered, scores, features=feats) if c.eligible]
 
     def _net_return(iid: str) -> Decimal | None:
-        pts = price_series_by_id[iid]
-        entry_p = pts[split.test_indices[0]][1]
-        exit_p = pts[split.test_indices[-1]][1]
+        ts_map = maps_by_id[iid]
+        entry_p = ts_map[test_start_ts]
+        exit_p = ts_map[test_end_ts]
         if capital_inr < entry_p + buy_fee_inr or entry_p <= 0:
             return Decimal("0.0000")
         qty = int((capital_inr - buy_fee_inr) // entry_p)
@@ -193,9 +222,11 @@ def evaluate_ranking_walk_forward(
     )
 
     return {
+        "evaluation_mode": "single_split",
         "synthetic": synthetic,
         "live_performance_verified": False,
         "sample_size": len(price_series_by_id),
+        "common_dates_count": len(common_timestamps),
         "train_window": f"{train_start_ts.date().isoformat()}..{train_end_ts.date().isoformat()}",
         "test_window": f"{test_start_ts.date().isoformat()}..{test_end_ts.date().isoformat()}",
         "embargo_bars": embargo,

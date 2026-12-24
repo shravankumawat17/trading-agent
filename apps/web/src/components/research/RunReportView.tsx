@@ -392,30 +392,34 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
       {report && (
         <section className="grid-2" aria-label="Decision summary">
           <div className="card card-tight stack" style={{ gap: 4 }}>
-            <span className="kpi-label">1. What did the engine search?</span>
+            <span className="kpi-label">1. What did you ask &amp; what was covered?</span>
             <span className="small">
-              {counts.all} {run.request.asset_types.map((t) => ASSET_TYPE_LABELS[t]).join(", ")} checked ·{" "}
-              {counts.eligible} eligible, {counts.excluded} excluded, {counts.data_limited} data-limited.
+              Budget {formatInr(run.request.capital_inr)} · {run.request.horizon.value} {run.request.horizon.unit} ·{" "}
+              {run.request.asset_types.map((t) => ASSET_TYPE_LABELS[t]).join(", ")}.{" "}
+              Screened {counts.all} {counts.all === 1 ? "instrument" : "instruments"} ({counts.eligible} eligible,{" "}
+              {counts.excluded} excluded, {counts.data_limited} lacking evidence/freshness).
+              {run.request.instructions ? ` Note: “${run.request.instructions}”` : ""}
             </span>
           </div>
           <div className="card card-tight stack" style={{ gap: 4 }}>
             <span className="kpi-label">2. Why did these candidates rank?</span>
             <span className="small">
               {report.candidates.find((c) => c.rank === 1)
-                ? `Top rank: ${report.candidates.find((c) => c.rank === 1)?.instrument_id} (score ${report.candidates.find((c) => c.rank === 1)?.score ?? "0"}). Deterministic horizon-weighted factors & tie-break.`
-                : "No eligible candidate met budget and freshness rules."}
+                ? `Top rank: ${report.candidates.find((c) => c.rank === 1)?.instrument_id} (score ${report.candidates.find((c) => c.rank === 1)?.score ?? "0"}). Ranked using deterministic horizon-weighted liquidity, trend, and risk factors — historical scores do not guarantee future returns.`
+                : "No eligible candidate met budget and freshness rules; holding cash is preserved."}
             </span>
           </div>
           <div className="card card-tight stack" style={{ gap: 4 }}>
             <span className="kpi-label">3. How fresh is the evidence?</span>
             <span className="small">
               As of {formatTimestamp(report.as_of)} · {report.synthetic ? "Synthetic / Fixture mode" : "Live market data"}.
+              Facts are labeled below as observed, calculated, or unverified interpretation.
             </span>
           </div>
           <div className="card card-tight stack" style={{ gap: 4 }}>
-            <span className="kpi-label">4. What could change the conclusion?</span>
+            <span className="kpi-label">4. What are the limitations?</span>
             <span className="small">
-              {report.limitations?.[0] ?? "Updated quotes, missing history coverage, or fee/horizon changes."}
+              {report.limitations?.[0] ?? "Updated quotes, missing history coverage, or fee/horizon changes could alter rankings."}
             </span>
           </div>
         </section>
@@ -552,31 +556,54 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
             <Badge label={`${report.claims.length} attributed`} tone="neutral" />
           </div>
           <div className="stack" style={{ gap: 6 }}>
-            {report.claims.slice(0, 12).map((cl) => (
-              <div
-                key={cl.claim_id}
-                className="row-between small"
-                style={{ paddingBottom: 6, borderBottom: "1px solid var(--border)", gap: 10 }}
-              >
-                <span>
-                  <Badge label={cl.kind} tone="neutral" />{" "}
-                  <span style={{ marginLeft: 6 }}>{cl.text}</span>
-                </span>
-                <div className="row" style={{ gap: 4 }}>
-                  {(cl.evidence_ids ?? []).map((evId) => (
-                    <button
-                      key={evId}
-                      type="button"
-                      className="citation-chip mono"
-                      onClick={() => openEvidence(evId)}
-                    >
-                      {evId}
-                    </button>
-                  ))}
+            {report.claims.slice(0, 12).map((cl) => {
+              const vStatus = cl.verification_status ?? (cl.kind === "interpretation" ? "unverified" : "verified");
+              const vTone = vStatus === "verified" ? "positive" : vStatus === "rejected" ? "negative" : "warning";
+              return (
+                <div
+                  key={cl.claim_id}
+                  className="row-between small"
+                  style={{ paddingBottom: 6, borderBottom: "1px solid var(--border)", gap: 10 }}
+                >
+                  <span>
+                    <Badge label={cl.kind} tone="neutral" />{" "}
+                    <Badge label={vStatus} tone={vTone} />{" "}
+                    <span style={{ marginLeft: 6 }}>{cl.text}</span>
+                    {cl.verification_notes && cl.verification_notes.length > 0 && (
+                      <span className="muted" style={{ display: "block", marginTop: 2, fontSize: 11.5 }}>
+                        {cl.verification_notes.join(" · ")}
+                      </span>
+                    )}
+                  </span>
+                  <div className="row" style={{ gap: 4 }}>
+                    {(cl.evidence_ids ?? []).map((evId) => (
+                      <button
+                        key={evId}
+                        type="button"
+                        className="citation-chip mono"
+                        onClick={() => openEvidence(evId)}
+                      >
+                        {evId}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
+          {report.rejected_claims && report.rejected_claims.length > 0 && (
+            <div className="banner banner-negative" style={{ marginTop: 8 }}>
+              <strong>Rejected Claims Audit ({report.rejected_claims.length})</strong>
+              <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                {report.rejected_claims.map((rc, idx) => (
+                  <li key={String(rc.claim_id ?? idx)}>
+                    <span className="mono">{String(rc.claim_id ?? "claim")}</span> ({String(rc.reason_code ?? "REJECTED")}):{" "}
+                    {String(rc.message ?? rc.text ?? "")}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       )}
 
@@ -635,10 +662,11 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
             <caption className="sr-only">Candidate disposition table</caption>
             <thead>
               <tr>
+                <th>Rank</th>
                 <th>Instrument</th>
-                <th>Stage</th>
                 <th>Status</th>
-                <th>Reason Code</th>
+                <th>Reason</th>
+                <th className="num">Score</th>
                 <th className="num">Quote (INR)</th>
                 <th>Evidence</th>
                 <th className="num">Action</th>
@@ -647,8 +675,10 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
             <tbody>
               {filteredCandidates.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="muted" style={{ textAlign: "center", padding: 20 }}>
-                    No candidates match the active filter.
+                  <td colSpan={8} className="muted" style={{ textAlign: "center", padding: 20 }}>
+                    {counts.all === 0
+                      ? "No candidates were returned for this run."
+                      : "No candidates match the active filter."}
                   </td>
                 </tr>
               ) : (
@@ -656,6 +686,9 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
                   const meta = candidateStatusMeta(c.status);
                   return (
                     <tr key={c.instrument_id}>
+                      <td className="tabular small" style={{ fontWeight: 600 }}>
+                        {c.rank ? `#${c.rank}` : "—"}
+                      </td>
                       <td>
                         <Link
                           href={`/assets/${encodeURIComponent(c.instrument_id)}?runId=${encodeURIComponent(run.id)}`}
@@ -664,12 +697,16 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
                           {c.instrument_id}
                         </Link>
                       </td>
-                      <td className="mono small">{c.stage}</td>
                       <td>
                         <Badge label={meta.label} tone={meta.tone} />
                       </td>
-                      <td className="mono small">{c.reason_code}</td>
-                      <td className="num">{formatInr(c.price_inr)}</td>
+                      <td className="small muted">
+                        <span className="mono">{c.reason_code}</span>
+                      </td>
+                      <td className="num tabular small">
+                        {c.score != null ? Number(c.score).toFixed(2) : "—"}
+                      </td>
+                      <td className="num tabular">{formatInr(c.price_inr)}</td>
                       <td>
                         <div className="row" style={{ gap: 4 }}>
                           {(c.evidence_ids ?? []).map((evId) => (
@@ -700,6 +737,9 @@ export function RunReportView({ sessionId, runId }: { sessionId: string; runId: 
             </tbody>
           </table>
         </div>
+        <p className="small muted" style={{ margin: 0 }}>
+          Factor scores reflect deterministic horizon-weighted liquidity, trend, and volatility inputs from the snapshot above and do not guarantee future returns.
+        </p>
       </section>
 
       {/* 5. Technical Pipeline & Event Diagnostics (collapsed by default) */}

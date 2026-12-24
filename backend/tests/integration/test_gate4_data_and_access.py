@@ -93,18 +93,18 @@ def test_gate4_mutual_fund_live_disabled_and_failed_history_never_ranks_high():
     inst_d = InstrumentIdentity(instrument_id="EQ-D", name="Delta", asset_type=AssetType.EQUITY, active=True)
     obs_qa = fix.observations[0].model_copy(update={"instrument_id": "EQ-A", "observed_at": now, "available_at": now})
     obs_qd = fix.observations[3].model_copy(update={"instrument_id": "EQ-D", "observed_at": now, "available_at": now})
-    # EQ-D has 5 rising candles; EQ-A's history request returns ERROR
+    # EQ-D has 10 rising candles (meets 1m min_bars=10); EQ-A's history request returns ERROR
     candles_d = [
         obs_qd.model_copy(
             update={
                 "kind": "candle",
                 "value": Decimal(100 + i * 2),
-                "observed_at": now - timedelta(days=5 - i),
-                "available_at": now - timedelta(days=5 - i),
+                "observed_at": now - timedelta(days=10 - i),
+                "available_at": now - timedelta(days=10 - i),
                 "evidence": obs_qd.evidence.model_copy(update={"evidence_id": f"ev-d-c{i}"}),
             }
         )
-        for i in range(5)
+        for i in range(10)
     ]
 
     async def hist_side_effect(inst, *args):

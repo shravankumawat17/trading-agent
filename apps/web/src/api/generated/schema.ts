@@ -653,6 +653,10 @@ export interface components {
             unit?: string | null;
             /** Value */
             value?: string | null;
+            /** Verification Notes */
+            verification_notes?: string[];
+            /** Verification Status */
+            verification_status?: ("verified" | "unverified" | "rejected") | null;
         };
         /** EntryResult */
         EntryResult: {

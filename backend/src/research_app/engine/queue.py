@@ -194,6 +194,158 @@ class DurableQueue:
         )
         return res_id
 
+    def reserve_provider_call(self, lease: TaskLease, *, now: datetime) -> str:
+        """Atomically admit one outbound provider HTTP attempt under the run & lease fence."""
+        budget_err: BudgetExceededError | None = None
+        res_id: str | None = None
+        with self.engine.begin() as conn:
+            run_row = _lock_run(conn, lease.run_id)
+            if (
+                run_row is None
+                or RunStatus(run_row["status"]) in (RunStatus.CANCELLING, RunStatus.CANCELLED)
+                or RunStatus(run_row["status"]) in TERMINAL_RUN_STATES
+            ):
+                raise StaleFenceError("Run cancelled, terminal, or missing; refusing provider call")
+            if RunStatus(run_row["status"]) == RunStatus.BUDGET_PAUSED:
+                raise BudgetExceededError(f"Run {lease.run_id} is already BUDGET_PAUSED")
+
+            task_row = (
+                conn.execute(select(run_tasks).where(run_tasks.c.id == lease.task_id).with_for_update())
+                .mappings()
+                .one_or_none()
+            )
+            if (
+                task_row is None
+                or task_row["status"] != TaskStatus.RUNNING.value
+                or task_row["lease_token"] != lease.lease_token
+            ):
+                raise StaleFenceError(f"Stale lease token for task {lease.task_id}")
+
+            try:
+                res_id = self._reserve_in_tx(
+                    conn,
+                    owner_id=run_row["owner_id"],
+                    run_row=run_row,
+                    task_id=lease.task_id,
+                    delta=BudgetDelta(provider_calls=1),
+                    now=now,
+                )
+            except BudgetExceededError as exc:
+                budget_err = exc
+                conn.execute(
+                    update(research_runs)
+                    .where(research_runs.c.id == lease.run_id)
+                    .values(
+                        status=RunStatus.BUDGET_PAUSED.value,
+                        version=research_runs.c.version + 1,
+                        updated_at=now,
+                    )
+                )
+                conn.execute(
+                    update(run_tasks)
+                    .where(run_tasks.c.id == lease.task_id)
+                    .values(
+                        status=TaskStatus.RETRY_WAIT.value,
+                        lease_token=None,
+                        lease_until=None,
+                        available_at=now,
+                        last_error={
+                            "code": "PROVIDER_BUDGET_EXCEEDED",
+                            "message": "Run provider call budget exhausted before outbound request",
+                        },
+                    )
+                )
+                conn.execute(
+                    update(task_attempts)
+                    .where(task_attempts.c.lease_token == lease.lease_token)
+                    .values(finished_at=now, error_code="PROVIDER_BUDGET_EXCEEDED")
+                )
+                _emit_event(
+                    conn,
+                    lease.run_id,
+                    "run.budget_paused",
+                    {"task_id": lease.task_id, "reason": "PROVIDER_BUDGET_EXCEEDED"},
+                    now,
+                )
+            else:
+                # Mark admitted outbound provider attempt as COMMITTED immediately so retries/crashes do not erase or double-count it.
+                conn.execute(
+                    update(budget_reservations)
+                    .where(budget_reservations.c.id == res_id)
+                    .values(status="COMMITTED", updated_at=now)
+                )
+        if budget_err is not None:
+            raise budget_err
+        assert res_id is not None
+        return res_id
+
+    def get_or_lock_effective_cutoff(self, lease: TaskLease, *, requested_as_of: datetime, now: datetime) -> datetime:
+        """Persist and reuse one durable UTC effective cutoff before data acquisition."""
+        from datetime import UTC
+
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        from research_app.db.schema import stage_artifacts
+
+        with self.engine.begin() as conn:
+            run_row = _lock_run(conn, lease.run_id)
+            if (
+                run_row is None
+                or RunStatus(run_row["status"]) in (RunStatus.CANCELLING, RunStatus.CANCELLED)
+                or RunStatus(run_row["status"]) in TERMINAL_RUN_STATES
+            ):
+                raise StaleFenceError("Run cancelled, terminal, or missing; refusing cutoff lock")
+
+            task_row = (
+                conn.execute(select(run_tasks).where(run_tasks.c.id == lease.task_id).with_for_update())
+                .mappings()
+                .one_or_none()
+            )
+            if (
+                task_row is None
+                or task_row["status"] != TaskStatus.RUNNING.value
+                or task_row["lease_token"] != lease.lease_token
+            ):
+                raise StaleFenceError(f"Stale lease token for task {lease.task_id}")
+
+            existing = conn.execute(
+                select(stage_artifacts.c.payload_json).where(
+                    stage_artifacts.c.run_id == lease.run_id,
+                    stage_artifacts.c.artifact_key == "effective_cutoff",
+                )
+            ).scalar_one_or_none()
+            if existing and "effective_cutoff" in existing:
+                return datetime.fromisoformat(str(existing["effective_cutoff"])).astimezone(UTC)
+
+            req_utc = requested_as_of.astimezone(UTC)
+            now_utc = now.astimezone(UTC)
+            if req_utc > now_utc + timedelta(minutes=2):
+                raise ValueError("Requested as_of timestamp cannot be in the future")
+            effective = max(req_utc, now_utc) if req_utc >= now_utc - timedelta(minutes=5) else req_utc
+
+            conn.execute(
+                update(research_runs)
+                .where(research_runs.c.id == lease.run_id)
+                .values(cutoff_ts=effective, updated_at=now_utc)
+            )
+            conn.execute(
+                pg_insert(stage_artifacts)
+                .values(
+                    run_id=lease.run_id,
+                    artifact_key="effective_cutoff",
+                    owner_id=lease.owner_id,
+                    version=1,
+                    payload_json={
+                        "effective_cutoff": effective.isoformat(),
+                        "requested_as_of": req_utc.isoformat(),
+                        "locked_at": now_utc.isoformat(),
+                    },
+                    updated_at=now_utc,
+                )
+                .on_conflict_do_nothing()
+            )
+            return effective
+
     def reserve_budget(
         self, *, owner_id: str, run_id: str, task_id: str | None, delta: BudgetDelta, now: datetime
     ) -> str:
