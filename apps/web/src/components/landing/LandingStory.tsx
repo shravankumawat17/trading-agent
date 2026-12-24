@@ -4,6 +4,14 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { HeroRobot } from "@/components/hero/HeroRobot";
 import {
+  MarketTickerMarquee,
+  RollingNumber,
+  SplitTextReveal,
+  SpotlightCard,
+  SvgFlipCard,
+} from "@/components/motion/MotionPrimitives";
+import { SmoothScroll } from "@/components/motion/SmoothScroll";
+import {
   IconArrowRight,
   IconBriefcase,
   IconChart,
@@ -23,7 +31,7 @@ const CAPABILITY_PILLARS: CapabilityPillar[] = [
   {
     title: "Live NSE & BSE Market Explorer",
     summary:
-      "Browse 22,925+ Indian equities with real-time Upstox quotes, day change, intraday range, volume, and 247-day OHLC candlestick & area history.",
+      "Browse 22,941+ Indian equities with real-time Upstox quotes, historical OHLC candlesticks, volume bars, and instant ISIN/symbol search.",
     href: "/workspace",
     cta: "Open Market Dashboard",
     icon: "chart",
@@ -46,30 +54,53 @@ const CAPABILITY_PILLARS: CapabilityPillar[] = [
   },
 ];
 
-const WORKFLOW_STEPS = [
+const WORKFLOW_STEPS: Array<{
+  step: string;
+  title: string;
+  summary: string;
+  proofTitle: string;
+  proofDetail: string;
+  svgKind: "radar" | "pulse" | "layers" | "shield";
+}> = [
   {
     step: "01",
     title: "Live Market Discovery",
-    detail:
-      "Filter NSE and BSE instruments by symbol, exchange, or price action. Featured bluechips load with live ₹ quotes immediately on page 1.",
+    summary:
+      "Filter NSE and BSE instruments by symbol, exchange, or price action. Featured bluechips load with live ₹ quotes on page 1.",
+    proofTitle: "22,941+ Canonical Identities",
+    proofDetail:
+      "Server-ranked symbol search + batched Upstox quotes with explicit freshness timestamps and zero fabricated ticks.",
+    svgKind: "radar",
   },
   {
     step: "02",
     title: "Direct AI Stock Briefing",
-    detail:
-      "Ask any question in plain English. Single-stock queries run directly with live Upstox context—fast, grounded, and free of background noise.",
+    summary:
+      "Ask any question in plain English. Single-stock queries run directly with live Upstox context—fast and grounded.",
+    proofTitle: "Evidence-First Nemotron",
+    proofDetail:
+      "Live Upstox quote injection precedes model generation so prices and timestamps are anchored before a word is written.",
+    svgKind: "pulse",
   },
   {
     step: "03",
     title: "Deep Multi-Stock Allocation",
-    detail:
-      "When you want a structured INR portfolio split across candidates, launch a multi-stage screening run with whole-share math and residual cash.",
+    summary:
+      "When you want a structured INR portfolio split across candidates, launch a multi-stage scan with whole-share math.",
+    proofTitle: "Whole-Share INR Determinism",
+    proofDetail:
+      "10-stage PostgreSQL worker DAG validates affordability, lot size, and residual cash down to the paisa.",
+    svgKind: "layers",
   },
   {
     step: "04",
     title: "Read-Only Research Safety",
-    detail:
-      "RupeeLens never places brokerage orders or moves funds. Every insight helps you decide before you act on your preferred broker.",
+    summary:
+      "RupeeLens never places brokerage orders or moves funds. Every insight helps you decide before opening your broker.",
+    proofTitle: "Zero-Order Policy Enforced",
+    proofDetail:
+      "Brokerage execution endpoints are disabled by architecture; every decision stays local and reviewable.",
+    svgKind: "shield",
   },
 ];
 
@@ -91,6 +122,8 @@ export function LandingStory() {
 
   return (
     <div className="landing-root">
+      <SmoothScroll showProgress />
+
       <header className={`landing-nav ${scrolled ? "scrolled" : ""}`}>
         <div className="landing-nav-inner">
           <Link href="/" className="landing-brand">
@@ -135,12 +168,16 @@ export function LandingStory() {
               <span>Indian Equity Research · Live NSE &amp; BSE Data · Read-Only</span>
             </div>
 
-            <h1 id="hero-heading" className="hero-title">
-              Clarity before every rupee you invest in India.
-            </h1>
+            <SplitTextReveal
+              as="h1"
+              className="hero-title"
+              text="Clarity before every rupee you invest in India."
+              staggerMs={45}
+              immediate
+            />
 
             <p className="hero-lead">
-              RupeeLens pairs live Upstox market feeds across 22,925+ NSE and BSE stocks with
+              RupeeLens pairs live Upstox market feeds across 22,941+ NSE and BSE stocks with
               grounded AI analysis and whole-share INR portfolio sizing—so you can research,
               compare, and verify every decision before opening your broker.
             </p>
@@ -157,7 +194,9 @@ export function LandingStory() {
 
             <div className="hero-live-strip">
               <div>
-                <strong>22,925+</strong>
+                <strong>
+                  <RollingNumber value={22941} suffix="+" />
+                </strong>
                 <span>NSE &amp; BSE instruments</span>
               </div>
               <div>
@@ -176,15 +215,20 @@ export function LandingStory() {
           </div>
         </section>
 
+        <MarketTickerMarquee />
+
         <section id="platform" className="landing-band">
           <div className="landing-section">
             <div style={{ maxWidth: 680 }}>
               <div className="eyebrow" style={{ color: "var(--accent)", marginBottom: 8 }}>
                 Built for Real Market Research
               </div>
-              <h2 className="landing-h2">
-                Live Indian market intelligence without brokerage clutter.
-              </h2>
+              <SplitTextReveal
+                as="h2"
+                className="landing-h2"
+                text="Live Indian market intelligence without brokerage clutter."
+                staggerMs={36}
+              />
               <p className="text-muted" style={{ marginTop: 10, fontSize: 15.5, lineHeight: 1.65 }}>
                 Inspect real prices, compare historical candles, chat with an AI analyst grounded in
                 live exchange feeds, and track manual holdings in one cohesive light workspace.
@@ -193,7 +237,7 @@ export function LandingStory() {
 
             <div className="landing-pillars">
               {CAPABILITY_PILLARS.map((pillar) => (
-                <article key={pillar.title} className="landing-feature-card">
+                <SpotlightCard key={pillar.title} className="landing-feature-card">
                   <div className="landing-feature-icon" aria-hidden="true">
                     <PillarIcon kind={pillar.icon} />
                   </div>
@@ -207,7 +251,7 @@ export function LandingStory() {
                       <IconArrowRight width={14} height={14} />
                     </Link>
                   </div>
-                </article>
+                </SpotlightCard>
               ))}
             </div>
           </div>
@@ -216,42 +260,33 @@ export function LandingStory() {
         <section id="workflow" className="landing-section" style={{ paddingTop: 72, paddingBottom: 84 }}>
           <div style={{ maxWidth: 680, marginBottom: 28 }}>
             <div className="eyebrow" style={{ color: "var(--accent)", marginBottom: 8 }}>
-              How It Works
+              Interactive Pipeline Guarantees
             </div>
-            <h2 className="landing-h2">From live ticker discovery to verified conviction.</h2>
+            <SplitTextReveal
+              as="h2"
+              className="landing-h2"
+              text="From live ticker discovery to verified conviction."
+              staggerMs={36}
+            />
           </div>
 
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+              gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
               gap: 18,
             }}
           >
             {WORKFLOW_STEPS.map((item) => (
-              <div
+              <SvgFlipCard
                 key={item.step}
-                className="card"
-                style={{ padding: 22, display: "flex", flexDirection: "column", gap: 10 }}
-              >
-                <span
-                  className="mono"
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 700,
-                    color: "var(--accent)",
-                    letterSpacing: "0.08em",
-                  }}
-                >
-                  STEP {item.step}
-                </span>
-                <h3 className="landing-h3" style={{ fontSize: 17 }}>
-                  {item.title}
-                </h3>
-                <p className="text-muted" style={{ fontSize: 14, lineHeight: 1.6, margin: 0 }}>
-                  {item.detail}
-                </p>
-              </div>
+                step={item.step}
+                title={item.title}
+                summary={item.summary}
+                proofTitle={item.proofTitle}
+                proofDetail={item.proofDetail}
+                svgKind={item.svgKind}
+              />
             ))}
           </div>
         </section>

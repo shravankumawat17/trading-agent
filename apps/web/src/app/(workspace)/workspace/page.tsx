@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { createApiClient } from "@/api/client-wrapper/client";
 import type { AssetType, PortfolioValuation } from "@/api/client-wrapper/types";
 import { Badge } from "@/components/ui/Badge";
+import { SplitTextReveal, SpotlightCard } from "@/components/motion/MotionPrimitives";
 import {
   IconArrowRight,
   IconArrowUpRight,
@@ -120,7 +121,7 @@ export default function WorkspaceOverviewPage() {
     <div className="stack-lg">
       <div className="page-header">
         <div className="page-header-copy">
-          <h1>Indian Market &amp; Research Overview</h1>
+          <SplitTextReveal as="h1" text="Indian Market & Research Overview" staggerMs={32} immediate />
           <p className="small muted">
             {isPg
               ? `Live PostgreSQL · Data: ${health?.data_provider ?? "synthetic"}${isUpstox ? ` (${health?.upstox_status ?? "checking"})` : ""} · AI: ${health?.model_provider ?? "nvidia"}.`
@@ -213,7 +214,7 @@ export default function WorkspaceOverviewPage() {
           </div>
         </div>
 
-        <div className="card stack" style={{ justifyContent: "space-between", gap: 18 }}>
+        <SpotlightCard className="card stack">
           <div className="row-between">
             <h2>Engine &amp; Data Source</h2>
             <Badge
@@ -271,7 +272,7 @@ export default function WorkspaceOverviewPage() {
               <IconArrowRight size={14} />
             </Link>
           </div>
-        </div>
+        </SpotlightCard>
       </section>
 
       {/* Live Indian Market Watchlist Table */}

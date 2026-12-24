@@ -2259,3 +2259,305 @@ th.num {
     transition-duration: 0.01ms;
   }
 }
+
+
+/* ==========================================================================
+   Lenis Smooth Scroll, Text Reveal, 2D Spotlight, Marquee & SVG Flip Motion
+   ========================================================================== */
+
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+
+.lenis.lenis-smooth {
+  scroll-behavior: auto;
+}
+
+.lenis-progress-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 120;
+  pointer-events: none;
+  transform-origin: 0 50%;
+  transform: scaleX(var(--scroll-progress, 0));
+  background: linear-gradient(90deg, #6d28d9 0%, #8b5cf6 60%, #a78bfa 100%);
+  box-shadow: 0 0 12px rgba(109, 40, 217, 0.45);
+  transition: transform 80ms linear;
+}
+
+/* Subtle Lenis scroll parallax on hero robot pedestal */
+.hero-robot-pedestal {
+  transform: translate3d(0, calc(var(--scroll-progress, 0) * -28px), 0);
+  will-change: transform;
+}
+
+/* Masked staggered word reveal */
+.split-reveal {
+  display: inline-block;
+}
+
+.split-word-mask {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.split-word-inner {
+  display: inline-block;
+  transform: translate3d(0, 108%, 0);
+  opacity: 0;
+  transition:
+    transform 640ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 480ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, opacity;
+}
+
+.split-reveal.is-visible .split-word-inner {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+}
+
+/* 2D cursor-tracked violet spotlight card */
+.spotlight-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 260ms var(--ease-out);
+  background: radial-gradient(
+    360px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(109, 40, 217, 0.11),
+    transparent 65%
+  );
+  z-index: 0;
+}
+
+.spotlight-card:hover::before {
+  opacity: 1;
+}
+
+.spotlight-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Interactive 2D/3D SVG Flip Card */
+.svg-flip-card {
+  appearance: none;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  text-align: left;
+  cursor: pointer;
+  perspective: 1100px;
+  min-height: 230px;
+  width: 100%;
+  font-family: inherit;
+}
+
+.svg-flip-inner {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 230px;
+  transform-style: preserve-3d;
+  transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.svg-flip-card:hover .svg-flip-inner,
+.svg-flip-card.is-flipped .svg-flip-inner {
+  transform: rotateY(180deg);
+}
+
+.svg-flip-face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 22px;
+  border-radius: var(--radius-lg);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.svg-flip-front {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+}
+
+.svg-flip-back {
+  background: linear-gradient(145deg, #09090d 0%, #1a1236 100%);
+  border: 1px solid #4c1d95;
+  box-shadow: var(--shadow-md);
+  transform: rotateY(180deg);
+}
+
+.svg-flip-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.svg-flip-step {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.08em;
+}
+
+.svg-flip-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+  transition: transform 360ms var(--ease-out);
+}
+
+.svg-flip-icon-back {
+  background: rgba(139, 92, 246, 0.18);
+  color: #ddd6fe;
+  border-color: rgba(167, 139, 250, 0.35);
+}
+
+.svg-flip-card:hover .svg-flip-icon,
+.svg-flip-card.is-flipped .svg-flip-icon {
+  transform: rotate(-8deg) scale(1.06);
+}
+
+.svg-flip-title {
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.svg-flip-summary {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  flex: 1;
+}
+
+.svg-flip-hint {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.svg-draw-path {
+  stroke-dasharray: 72;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.svg-flip-card:hover .svg-draw-path,
+.svg-flip-card.is-flipped .svg-draw-path {
+  stroke-dashoffset: 144;
+}
+
+/* 2D Kinetic Market Ticker Marquee */
+.ticker-marquee-shell {
+  width: 100%;
+  overflow: hidden;
+  border-top: 1px solid var(--stage-border);
+  border-bottom: 1px solid var(--stage-border);
+  background: var(--bg-subtle);
+  padding: 12px 0;
+  mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent);
+}
+
+.ticker-marquee-track {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  animation: rl-marquee 34s linear infinite;
+}
+
+.ticker-marquee-shell:hover .ticker-marquee-track {
+  animation-play-state: paused;
+}
+
+.ticker-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  white-space: nowrap;
+  box-shadow: var(--shadow-xs);
+}
+
+.ticker-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.ticker-ex {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.ticker-tag {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+@keyframes rl-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lenis-progress-bar {
+    display: none;
+  }
+  .hero-robot-pedestal {
+    transform: none;
+  }
+  .split-word-inner {
+    transform: none;
+    opacity: 1;
+    transition: none;
+  }
+  .svg-flip-inner {
+    transition: none;
+  }
+  .ticker-marquee-track {
+    animation: none;
+  }
+}
