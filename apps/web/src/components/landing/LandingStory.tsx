@@ -10,8 +10,8 @@ import {
   MarketTickerMarquee,
   ShinyBadge,
   SplitTextReveal,
+  SpotlightCard,
   SvgFlipCard,
-  TiltSpringCard,
 } from "@/components/motion/MotionPrimitives";
 import { SmoothScroll } from "@/components/motion/SmoothScroll";
 import {
@@ -153,9 +153,6 @@ export function LandingStory() {
           </nav>
 
           <div className="landing-nav-actions">
-            <Link href="/assets/eq%3ANSE%3AINE002A01018" className="btn-landing-outline">
-              Explore Charts
-            </Link>
             <Link href="/workspace" className="btn-landing-violet">
               Open Dashboard
               <IconArrowRight width={15} height={15} />
@@ -188,11 +185,11 @@ export function LandingStory() {
 
             <div className="hero-cta-row">
               <Link href="/workspace" className="btn-landing-violet btn-landing-lg">
-                Launch Live Dashboard
+                Open Live Dashboard
                 <IconArrowRight width={16} height={16} />
               </Link>
-              <Link href="/research" className="btn-landing-outline btn-landing-lg">
-                Ask AI Research Copilot
+              <Link href="/research" className="landing-nav-link" style={{ fontWeight: 600, padding: "10px 6px" }}>
+                Ask AI Copilot →
               </Link>
             </div>
 
@@ -241,7 +238,7 @@ export function LandingStory() {
 
             <div className="landing-pillars">
               {CAPABILITY_PILLARS.map((pillar, index) => (
-                <TiltSpringCard key={pillar.title} className="landing-feature-card" maxTilt={4}>
+                <SpotlightCard key={pillar.title} className="landing-feature-card">
                   <div className="landing-feature-icon" aria-hidden="true">
                     <PillarIcon kind={pillar.icon} />
                   </div>
@@ -260,7 +257,7 @@ export function LandingStory() {
                       <IconArrowRight width={14} height={14} />
                     </Link>
                   </div>
-                </TiltSpringCard>
+                </SpotlightCard>
               ))}
             </div>
           </div>

@@ -140,8 +140,8 @@ export function HeroRobot() {
             }}
           >
             <svg
-              width="240"
-              height="240"
+              width="148"
+              height="148"
               viewBox="0 0 220 220"
               fill="none"
               role="img"

@@ -19,7 +19,7 @@ import {
   isFundAsset,
 } from "@/lib/format";
 import { useWorkspace } from "@/lib/workspace-context";
-import { usePaginatedInstruments } from "@/lib/use-instruments";
+import { type PaginatedInstrumentItem, usePaginatedInstruments } from "@/lib/use-instruments";
 
 type TabId = "overview" | "metrics" | "peers" | "evidence";
 
@@ -31,6 +31,8 @@ export default function AssetWorkspacePage() {
   const { mode } = useWorkspace();
 
   const [series, setSeries] = useState<AssetSeries | null>(null);
+  const [seriesLoading, setSeriesLoading] = useState(true);
+  const [directMeta, setDirectMeta] = useState<PaginatedInstrumentItem | null>(null);
   const [decision, setDecision] = useState<CandidateDecision | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>("overview");
@@ -53,12 +55,34 @@ export default function AssetWorkspacePage() {
   });
 
   const meta = useMemo(
-    () => filteredUniverse.find((i) => i.instrument_id === assetId) ?? null,
-    [assetId, filteredUniverse],
+    () => filteredUniverse.find((i) => i.instrument_id === assetId) ?? directMeta ?? null,
+    [assetId, directMeta, filteredUniverse],
   );
 
+  useEffect(() => {
+    if (mode !== "live") return;
+    if (filteredUniverse.some((i) => i.instrument_id === assetId)) return;
+    let active = true;
+    fetch(
+      `/api/v1/instruments?paginate=1&page=1&page_size=5&with_quotes=1&q=${encodeURIComponent(assetId)}`,
+      { cache: "no-store" },
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (!active || !body?.items?.length) return;
+        const exact = (body.items as PaginatedInstrumentItem[]).find((i) => i.instrument_id === assetId);
+        if (exact) setDirectMeta(exact);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [assetId, filteredUniverse, mode]);
+
   const loadAsset = useCallback(async () => {
+    if (mode === "checking") return;
     setError(null);
+    setSeriesLoading(true);
     if (mode === "demo") {
       const s = demoAdapter.getSeries(assetId);
       setSeries(s);
@@ -68,6 +92,7 @@ export default function AssetWorkspacePage() {
       } else {
         setDecision(null);
       }
+      setSeriesLoading(false);
       return;
     }
 
@@ -79,6 +104,7 @@ export default function AssetWorkspacePage() {
       if (!res.data) {
         const parsed = parseApiError(res.error, res.response.status);
         setError(`${parsed.code}: ${parsed.message}`);
+        setSeries(null);
         return;
       }
       setSeries(res.data);
@@ -94,6 +120,9 @@ export default function AssetWorkspacePage() {
     } catch (err) {
       const parsed = parseApiError(err, 0);
       setError(`${parsed.code}: ${parsed.message}`);
+      setSeries(null);
+    } finally {
+      setSeriesLoading(false);
     }
   }, [assetId, mode, runId]);
 
@@ -112,13 +141,8 @@ export default function AssetWorkspacePage() {
   );
 
   const latestCandle = series?.candles?.length ? series.candles[series.candles.length - 1] : null;
-  const prevCandle = series?.candles && series.candles.length > 1 ? series.candles[series.candles.length - 2] : null;
   const latestNav = series?.nav?.length ? series.nav[series.nav.length - 1] : null;
   const displayPrice = meta?.latest_price_inr || latestCandle?.close || latestNav?.nav || "";
-  const seriesChangePct =
-    latestCandle?.close && prevCandle?.close && Number(prevCandle.close) > 0
-      ? ((Number(latestCandle.close) - Number(prevCandle.close)) / Number(prevCandle.close)) * 100
-      : null;
 
   return (
     <div className="stack-lg">
@@ -126,12 +150,10 @@ export default function AssetWorkspacePage() {
         <div className="page-header-copy">
           <h1>{meta?.name ?? assetId}</h1>
           <p className="small muted">
-            {meta
-              ? `${ASSET_TYPE_LABELS[meta.asset_type]} · ${meta.sector}`
-              : mode === "live"
-                ? "Live catalog instrument"
-                : "Synthetic instrument"}{" "}
-            · {series ? `As of ${formatTimestamp(series.as_of)}` : "Loading series…"}
+            {meta ? ASSET_TYPE_LABELS[meta.asset_type] : mode === "live" ? "Indian market instrument" : "Synthetic instrument"}
+            {meta?.symbol ? ` · ${meta.symbol}` : ""}
+            {" · "}
+            {seriesLoading ? "Loading historical series…" : series ? `As of ${formatTimestamp(series.as_of)}` : error ? "Series unavailable" : "No series returned"}
           </p>
         </div>
         <div className="page-actions">
@@ -141,7 +163,7 @@ export default function AssetWorkspacePage() {
             </span>
           ) : (
             <span className="small muted" style={{ marginRight: 4 }}>
-              Quote loading
+              {seriesLoading ? "Loading quote…" : "Quote unavailable"}
             </span>
           )}
           {meta && meta.change_label !== "—" ? (
@@ -155,14 +177,11 @@ export default function AssetWorkspacePage() {
               }
               tone={meta.status === "stale" ? "warning" : meta.change_dir === "up" ? "positive" : meta.change_dir === "down" ? "negative" : "neutral"}
             />
-          ) : seriesChangePct !== null ? (
-            <Badge
-              label={`${seriesChangePct >= 0 ? "▲ +" : "▼ "}${seriesChangePct.toFixed(2)}%`}
-              tone={seriesChangePct > 0 ? "positive" : seriesChangePct < 0 ? "negative" : "neutral"}
-            />
-          ) : null}
+          ) : (
+            <Badge label="Day change unavailable" tone="neutral" />
+          )}
           <Link
-            href={`/research?prompt=${encodeURIComponent(`Analyze ${meta?.name ?? assetId} (${assetId}) with its current price and key risks.`)}`}
+            href={`/research?instrumentId=${encodeURIComponent(assetId)}&name=${encodeURIComponent(meta?.name ?? assetId)}&exchange=${encodeURIComponent(assetId.split(":")[1] || "")}&prompt=${encodeURIComponent(`Analyze ${meta?.name ?? assetId} (${assetId}) with its current price and key risks.`)}`}
             className="btn btn-sm btn-primary"
           >
             Ask AI
@@ -258,7 +277,12 @@ export default function AssetWorkspacePage() {
 
           {activeTab === "overview" && (
             <section className="card stack">
-              {error ? (
+              {seriesLoading ? (
+                <div className="banner banner-info" role="status">
+                  <strong>Loading price &amp; historical series…</strong>
+                  <span>Fetching latest observations for {meta?.name ?? assetId}.</span>
+                </div>
+              ) : error ? (
                 <div className="banner banner-negative" role="alert">
                   <strong>Unable to load series</strong>
                   <span>{error}</span>

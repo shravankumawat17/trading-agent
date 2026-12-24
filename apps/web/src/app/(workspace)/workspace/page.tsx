@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { createApiClient } from "@/api/client-wrapper/client";
 import type { AssetType, PortfolioValuation } from "@/api/client-wrapper/types";
 import { Badge } from "@/components/ui/Badge";
-import { AutoAnimateList, TiltSpringCard } from "@/components/motion/MotionPrimitives";
+import { AutoAnimateList } from "@/components/motion/MotionPrimitives";
 import {
   IconArrowRight,
   IconArrowUpRight,
@@ -192,32 +192,48 @@ export default function WorkspaceOverviewPage() {
           </div>
         )}
 
-        <div className="row-between" style={{ gap: 10 }}>
-          <div className="filter-pills" role="tablist" aria-label="Filter universe by asset type">
-            {(
-              [
-                ["all", `All (${total.toLocaleString("en-IN")})`],
-                ["equity", "Equities"],
-                ["etf", "ETFs"],
-                ["open_end_fund", "Mutual Funds"],
-                ["commodity_etf", "Commodity ETF"],
-                ["commodity_fund", "Commodity FoF"],
-              ] as Array<["all" | AssetType, string]>
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                role="tab"
-                aria-selected={familyFilter === val}
-                className={`filter-pill ${familyFilter === val ? "active" : ""}`}
-                onClick={() => {
-                  setFamilyFilter(val);
-                  setPage(1);
-                }}
-              >
-                {label}
-              </button>
-            ))}
+        <div className="row-between" style={{ gap: 10, flexWrap: "wrap" }}>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <div className="filter-pills" role="tablist" aria-label="Filter universe by asset type">
+              {(
+                [
+                  ["all", "All"],
+                  ["equity", "Equities"],
+                  ["etf", "ETFs"],
+                ] as Array<["all" | AssetType, string]>
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  role="tab"
+                  aria-selected={familyFilter === val}
+                  className={`filter-pill ${familyFilter === val ? "active" : ""}`}
+                  onClick={() => {
+                    setFamilyFilter(val);
+                    setPage(1);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <select
+              aria-label="More asset categories"
+              className="select"
+              style={{ width: "auto", minWidth: 138, height: 32, fontSize: 12.5 }}
+              value={familyFilter}
+              onChange={(e) => {
+                setFamilyFilter(e.target.value as "all" | AssetType);
+                setPage(1);
+              }}
+            >
+              <option value="all">All categories</option>
+              <option value="equity">Indian Equity</option>
+              <option value="etf">ETF</option>
+              <option value="open_end_fund">Mutual Fund (Demo)</option>
+              <option value="commodity_etf">Commodity ETF</option>
+              <option value="commodity_fund">Commodity FoF (Demo)</option>
+            </select>
           </div>
 
           {isUpstox && (
@@ -241,7 +257,7 @@ export default function WorkspaceOverviewPage() {
           )}
         </div>
 
-        <AutoAnimateList className="table-wrap">
+        <AutoAnimateList className="table-wrap watchlist-desktop-table">
           <table>
             <thead>
               <tr>
@@ -366,6 +382,84 @@ export default function WorkspaceOverviewPage() {
           </table>
         </AutoAnimateList>
 
+        {/* Mobile Watchlist Cards: price, status, observed time, and Chart/Ask AI visible without horizontal scroll */}
+        <div className="watchlist-mobile-cards">
+          {instrumentsLoading ? (
+            <div className="banner banner-info" role="status">
+              <span>Loading supported Indian stocks…</span>
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="banner banner-info">
+              <span>No instruments match the current filter or search.</span>
+              {(searchQuery.trim() || exchangeFilter !== "all" || familyFilter !== "all") && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setExchangeFilter("all");
+                      setFamilyFilter("all");
+                      setPage(1);
+                    }}
+                  >
+                    Clear search &amp; filters
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            filtered.slice(0, 20).map((inst) => {
+              const qStatus = inst.quote_status ?? (inst.status === "missing" ? "missing" : inst.status);
+              const statusLabel =
+                mode === "demo"
+                  ? inst.status === "stale"
+                    ? "Synthetic (Stale)"
+                    : "Synthetic"
+                  : qStatus === "current" || qStatus === "ok"
+                    ? "Current Quote"
+                    : qStatus === "stale"
+                      ? "Prior / Stale"
+                      : "Missing Quote";
+              const statusTone =
+                qStatus === "missing" ? "neutral" : qStatus === "stale" ? "warning" : mode === "demo" ? "info" : "positive";
+              return (
+                <article key={inst.instrument_id} className="watchlist-mobile-card">
+                  <div className="row-between" style={{ alignItems: "flex-start", gap: 8 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <strong style={{ fontSize: 15, display: "block" }}>{inst.symbol || inst.instrument_id}</strong>
+                      <span className="small muted" style={{ display: "block" }}>
+                        {inst.name || inst.instrument_id} · {inst.instrument_id.split(":")[1] || ASSET_TYPE_LABELS[inst.asset_type]}
+                      </span>
+                    </div>
+                    <strong className="tabular" style={{ fontSize: 16, whiteSpace: "nowrap" }}>
+                      {inst.latest_price_inr ? formatInr(inst.latest_price_inr) : "—"}
+                    </strong>
+                  </div>
+                  <div className="row-between" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <Badge label={statusLabel} tone={statusTone} />
+                    <span className="small muted tabular">
+                      {inst.as_of ? formatTimestamp(inst.as_of) : "Time unavailable"}
+                    </span>
+                  </div>
+                  <div className="row" style={{ gap: 8 }}>
+                    <Link href={`/assets/${encodeURIComponent(inst.instrument_id)}`} className="btn btn-sm" style={{ flex: 1 }}>
+                      Chart
+                    </Link>
+                    <Link
+                      href={`/research?instrumentId=${encodeURIComponent(inst.instrument_id)}&name=${encodeURIComponent(inst.name || inst.symbol || inst.instrument_id)}&exchange=${encodeURIComponent(inst.instrument_id.split(":")[1] || "")}&prompt=${encodeURIComponent(`Analyze ${inst.name || inst.symbol || inst.instrument_id} (${inst.instrument_id}) with current price, key risks, and suitability.`)}`}
+                      className="btn btn-sm btn-primary"
+                      style={{ flex: 1 }}
+                    >
+                      Ask AI
+                    </Link>
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+
         {totalPages > 1 && (
           <div className="row-between" style={{ paddingTop: 4 }}>
             <span className="small muted tabular">
@@ -461,7 +555,7 @@ export default function WorkspaceOverviewPage() {
           </div>
         </div>
 
-        <TiltSpringCard className="card stack" maxTilt={3}>
+        <div className="card stack">
           <div className="row-between">
             <h2>Market &amp; AI Status</h2>
             <Badge
@@ -530,7 +624,7 @@ export default function WorkspaceOverviewPage() {
               <IconArrowRight size={14} />
             </Link>
           </div>
-        </TiltSpringCard>
+        </div>
       </section>
 
       {/* Recent Sessions */}

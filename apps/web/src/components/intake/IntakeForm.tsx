@@ -408,22 +408,11 @@ export function IntakeForm({
             >
             <div className="card-header" style={{ marginBottom: 0 }}>
               <div>
-                <h2>Structured Constraints</h2>
+                <h2>Scan Criteria</h2>
                 <p className="small muted">
-                  Validated verbatim against the backend research request schema.
+                  Set your INR budget, holding horizon, and risk level.
                 </p>
               </div>
-            </div>
-
-            <div className="field">
-              <label htmlFor="session-title">Research title</label>
-              <input
-                id="session-title"
-                className="input"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g., INR 5,000 Equity Research"
-              />
             </div>
 
             <div className="grid-3">
@@ -545,39 +534,56 @@ export function IntakeForm({
               </div>
             </div>
 
-            <div className="grid-3">
-              <div className="field">
-                <label htmlFor="sectors">Sector focus (optional)</label>
-                <input
-                  id="sectors"
-                  className="input"
-                  disabled={isUpstoxLive}
-                  value={isUpstoxLive ? "" : sectors}
-                  onChange={(e) => setSectors(e.target.value)}
-                  placeholder={isUpstoxLive ? "Unavailable in live Upstox mode" : "e.g., IT, Banking"}
-                />
+            <details open={Boolean(selectedContext)}>
+              <summary style={{ cursor: "pointer", fontWeight: 600, fontSize: 13, color: "var(--accent)" }}>
+                Optional: Specific Companies, Exclusions &amp; Title
+              </summary>
+              <div className="stack" style={{ marginTop: 12, gap: 12 }}>
+                <div className="field">
+                  <label htmlFor="session-title">Research title</label>
+                  <input
+                    id="session-title"
+                    className="input"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="e.g., INR 5,000 Equity Research"
+                  />
+                </div>
+                <div className="grid-3">
+                  <div className="field">
+                    <label htmlFor="sectors">Sector focus (optional)</label>
+                    <input
+                      id="sectors"
+                      className="input"
+                      disabled={isUpstoxLive}
+                      value={isUpstoxLive ? "" : sectors}
+                      onChange={(e) => setSectors(e.target.value)}
+                      placeholder={isUpstoxLive ? "Unavailable in live Upstox mode" : "e.g., IT, Banking"}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="instrument-ids">Specific instruments (optional)</label>
+                    <input
+                      id="instrument-ids"
+                      className="input"
+                      value={instrumentIds}
+                      onChange={(e) => setInstrumentIds(e.target.value)}
+                      placeholder="e.g., eq:NSE:INE002A01018"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="exclusions">Exclude instruments (optional)</label>
+                    <input
+                      id="exclusions"
+                      className="input"
+                      value={exclusions}
+                      onChange={(e) => setExclusions(e.target.value)}
+                      placeholder="e.g., eq:NSE:..."
+                    />
+                  </div>
+                </div>
               </div>
-              <div className="field">
-                <label htmlFor="instrument-ids">Specific instruments (optional)</label>
-                <input
-                  id="instrument-ids"
-                  className="input"
-                  value={instrumentIds}
-                  onChange={(e) => setInstrumentIds(e.target.value)}
-                  placeholder="e.g., EQ-A, EQ-D"
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="exclusions">Exclude instruments (optional)</label>
-                <input
-                  id="exclusions"
-                  className="input"
-                  value={exclusions}
-                  onChange={(e) => setExclusions(e.target.value)}
-                  placeholder="e.g., EQ-C"
-                />
-              </div>
-            </div>
+            </details>
           </m.section>
           )}
         </AnimatePresence>

@@ -96,39 +96,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const badgeLabel =
-    connectionError && !health
-      ? "Backend Disconnected"
-      : isPg
-        ? `PostgreSQL · ${isUpstox ? (upstoxConnected ? "Upstox" : `Upstox (${health?.upstox_status ?? "check"})`) : (health?.data_provider ?? "synthetic")}`
-        : mode === "live"
-          ? health
-            ? "Fixture API · Synthetic"
-            : "Backend Unavailable"
-          : "Demo · Synthetic Data";
+    mode === "checking"
+      ? "Connecting…"
+      : connectionError && !health
+        ? "Backend Disconnected"
+        : isPg
+          ? `Connected · ${isUpstox ? (upstoxConnected ? "Upstox" : `Upstox (${health?.upstox_status ?? "check"})`) : (health?.data_provider ?? "synthetic")}`
+          : mode === "live"
+            ? health
+              ? "Fixture API · Synthetic"
+              : "Backend Unavailable"
+            : "Demo · Synthetic Data";
 
   const badgeTone =
-    connectionError && !health
-      ? "negative"
-      : isPg
-        ? isUpstox && !upstoxConnected
-          ? "warning"
-          : "positive"
-        : mode === "live"
-          ? health
-            ? "info"
-            : "negative"
-          : "warning";
+    mode === "checking"
+      ? "neutral"
+      : connectionError && !health
+        ? "negative"
+        : isPg
+          ? isUpstox && !upstoxConnected
+            ? "warning"
+            : "positive"
+          : mode === "live"
+            ? health
+              ? "info"
+              : "negative"
+            : "warning";
 
   const statusDotColor =
-    connectionError && !health
-      ? "var(--neg-fg)"
-      : isPg
-        ? isUpstox && !upstoxConnected
-          ? "var(--warn-fg)"
-          : "var(--pos-fg)"
-        : mode === "live"
-          ? "var(--text-secondary)"
-          : "var(--accent)";
+    mode === "checking"
+      ? "var(--text-muted)"
+      : connectionError && !health
+        ? "var(--neg-fg)"
+        : isPg
+          ? isUpstox && !upstoxConnected
+            ? "var(--warn-fg)"
+            : "var(--pos-fg)"
+          : mode === "live"
+            ? "var(--text-secondary)"
+            : "var(--accent)";
   const isChatRoute = pathname.startsWith("/sessions/") && !pathname.includes("/runs/");
   const explorerHref =
     mode === "demo"
@@ -258,23 +264,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <strong>
               <span className="status-dot" style={{ background: statusDotColor }} aria-hidden="true" />
               <span>
-                {connectionError && !health
-                  ? "Backend Disconnected"
-                  : isPg
-                    ? "Integrated Engine"
-                    : mode === "live"
-                      ? "Fixture API Mode"
-                      : "Demo · Synthetic"}
+                {mode === "checking"
+                  ? "Connecting…"
+                  : connectionError && !health
+                    ? "Backend Disconnected"
+                    : isPg
+                      ? "Live Research Engine"
+                      : mode === "live"
+                        ? "Fixture API Mode"
+                        : "Demo · Synthetic"}
               </span>
             </strong>
             <span>
-              {connectionError && !health
-                ? "Auto-detect failed. Click to retry or switch to Demo mode."
-                : isPg
-                  ? `Data: ${health?.data_provider ?? "synthetic"} · Model: ${health?.model_provider ?? "fake"} · Click to configure.`
-                  : mode === "live"
-                    ? "Connected to local fixture API. Configure in Settings."
-                    : "Offline browser fixtures active. Click to connect API or Upstox."}
+              {mode === "checking"
+                ? "Checking local backend and data provider status."
+                : connectionError && !health
+                  ? "Connection failed. Click to retry or switch to Demo mode."
+                  : isPg
+                    ? "Connected to local storage and market feed. Configure in Settings."
+                    : mode === "live"
+                      ? "Connected to local fixture API. Configure in Settings."
+                      : "Offline browser fixtures active. Click to connect live data."}
             </span>
           </Link>
         </div>

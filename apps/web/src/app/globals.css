@@ -434,14 +434,24 @@ a:hover {
 /* White Editorial Split Hero with 3D Obsidian Robot Stage */
 .hero-white-stage {
   width: 100%;
-  max-width: 1360px;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: clamp(36px, 5vw, 68px) clamp(20px, 4vw, 56px) clamp(56px, 7vw, 92px);
+  padding: clamp(28px, 4vw, 52px) clamp(18px, 4vw, 52px) clamp(36px, 5vw, 60px);
   display: grid;
-  grid-template-columns: minmax(0, 1.02fr) minmax(340px, 0.98fr);
-  gap: clamp(28px, 4vw, 56px);
+  grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+  gap: clamp(24px, 3.5vw, 48px);
   align-items: center;
-  min-height: calc(100svh - 68px);
+}
+
+@media (max-width: 900px) {
+  .hero-white-stage {
+    grid-template-columns: 1fr;
+    padding-top: 24px;
+    padding-bottom: 32px;
+  }
+  .hero-robot-pedestal {
+    height: 240px;
+  }
 }
 
 .hero-copy-col {
@@ -2723,7 +2733,29 @@ html.lenis body {
   transition-delay: 980ms;
 }
 
-/* AutoAnimate-style smooth entry for dynamically filtered rows */
+.watchlist-mobile-cards {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .watchlist-desktop-table {
+    display: none;
+  }
+  .watchlist-mobile-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .watchlist-mobile-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+  }
+}
 .auto-animate-list tbody tr {
   animation: rl-row-enter 260ms var(--ease-out) both;
 }

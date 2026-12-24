@@ -305,15 +305,13 @@ export default function PortfolioPage() {
             <span className="kpi-label">Market Value</span>
             <span className="kpi-value">{formatInr(valuation.market_value_inr)}</span>
             <span className="small muted">
-              {valuation.synthetic === false ? "Dated provider quotes" : entries.length === 1 && entries[0].entry.instrument_id === "EQ-A"
-                ? "Mark: INR 925.00 (synthetic)"
-                : "QUANT FIFO marks (synthetic)"}
+              {valuation.synthetic === false ? "Latest available mark × units" : "Synthetic fixture mark × units"}
             </span>
           </div>
           <div className="kpi">
-            <span className="kpi-label">Invested Cost Basis</span>
+            <span className="kpi-label">Cost Basis</span>
             <span className="kpi-value">{formatInr(valuation.cost_basis_inr)}</span>
-            <span className="small muted">Includes recorded transaction fees</span>
+            <span className="small muted">What you paid including recorded fees</span>
           </div>
           <div className="kpi">
             <span className="kpi-label">Unrealized P&amp;L</span>
@@ -333,12 +331,12 @@ export default function PortfolioPage() {
                   : ""}
               {formatInr(valuation.unrealized_pnl_inr)}
             </span>
-            <span className="small muted">Before exit costs</span>
+            <span className="small muted">Paper gain/loss before exit costs</span>
           </div>
           <div className="kpi">
             <span className="kpi-label">Realized P&amp;L</span>
             <span className="kpi-value">{formatInr(valuation.realized_pnl_inr)}</span>
-            <span className="small muted">As of {formatTimestamp(valuation.as_of)}</span>
+            <span className="small muted">Closed trades · {formatTimestamp(valuation.as_of)}</span>
           </div>
         </section>
       ) : (
