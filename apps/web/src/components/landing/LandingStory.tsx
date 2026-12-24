@@ -4,11 +4,15 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { HeroRobot } from "@/components/hero/HeroRobot";
 import {
+  AnimeSvgChartDraw,
+  BlurTextReveal,
+  ClickSparkLayer,
   MarketTickerMarquee,
   RollingNumber,
+  ShinyBadge,
   SplitTextReveal,
-  SpotlightCard,
   SvgFlipCard,
+  TiltSpringCard,
 } from "@/components/motion/MotionPrimitives";
 import { SmoothScroll } from "@/components/motion/SmoothScroll";
 import {
@@ -121,8 +125,9 @@ export function LandingStory() {
   }, []);
 
   return (
-    <div className="landing-root">
-      <SmoothScroll showProgress />
+    <ClickSparkLayer>
+      <div className="landing-root">
+        <SmoothScroll showProgress />
 
       <header className={`landing-nav ${scrolled ? "scrolled" : ""}`}>
         <div className="landing-nav-inner">
@@ -163,10 +168,10 @@ export function LandingStory() {
       <main>
         <section className="hero-white-stage" aria-labelledby="hero-heading">
           <div className="hero-copy-col">
-            <div className="hero-pill-tag">
+            <ShinyBadge>
               <IconShield width={13} height={13} />
               <span>Indian Equity Research · Live NSE &amp; BSE Data · Read-Only</span>
-            </div>
+            </ShinyBadge>
 
             <SplitTextReveal
               as="h1"
@@ -229,15 +234,17 @@ export function LandingStory() {
                 text="Live Indian market intelligence without brokerage clutter."
                 staggerMs={36}
               />
-              <p className="text-muted" style={{ marginTop: 10, fontSize: 15.5, lineHeight: 1.65 }}>
-                Inspect real prices, compare historical candles, chat with an AI analyst grounded in
-                live exchange feeds, and track manual holdings in one cohesive light workspace.
-              </p>
+              <BlurTextReveal
+                as="p"
+                className="text-muted"
+                text="Inspect real prices, compare historical candles, chat with an AI analyst grounded in live exchange feeds, and track manual holdings in one cohesive light workspace."
+                staggerMs={20}
+              />
             </div>
 
             <div className="landing-pillars">
-              {CAPABILITY_PILLARS.map((pillar) => (
-                <SpotlightCard key={pillar.title} className="landing-feature-card">
+              {CAPABILITY_PILLARS.map((pillar, index) => (
+                <TiltSpringCard key={pillar.title} className="landing-feature-card" maxTilt={4}>
                   <div className="landing-feature-icon" aria-hidden="true">
                     <PillarIcon kind={pillar.icon} />
                   </div>
@@ -245,13 +252,18 @@ export function LandingStory() {
                   <p className="text-muted" style={{ fontSize: 14.5, lineHeight: 1.6, flex: 1 }}>
                     {pillar.summary}
                   </p>
+                  {index === 0 && (
+                    <div style={{ marginTop: 10, padding: "8px 10px", borderRadius: 12, background: "var(--bg-canvas)", border: "1px solid var(--border)" }}>
+                      <AnimeSvgChartDraw />
+                    </div>
+                  )}
                   <div style={{ marginTop: 16 }}>
                     <Link href={pillar.href} className="btn-landing-outline">
                       {pillar.cta}
                       <IconArrowRight width={14} height={14} />
                     </Link>
                   </div>
-                </SpotlightCard>
+                </TiltSpringCard>
               ))}
             </div>
           </div>
@@ -318,6 +330,7 @@ export function LandingStory() {
           </div>
         </div>
       </footer>
-    </div>
+      </div>
+    </ClickSparkLayer>
   );
 }

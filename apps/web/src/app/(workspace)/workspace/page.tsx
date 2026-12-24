@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { createApiClient } from "@/api/client-wrapper/client";
 import type { AssetType, PortfolioValuation } from "@/api/client-wrapper/types";
 import { Badge } from "@/components/ui/Badge";
-import { SplitTextReveal, SpotlightCard } from "@/components/motion/MotionPrimitives";
+import { AutoAnimateList, SplitTextReveal, TiltSpringCard } from "@/components/motion/MotionPrimitives";
 import {
   IconArrowRight,
   IconArrowUpRight,
@@ -214,7 +214,7 @@ export default function WorkspaceOverviewPage() {
           </div>
         </div>
 
-        <SpotlightCard className="card stack">
+        <TiltSpringCard className="card stack" maxTilt={3}>
           <div className="row-between">
             <h2>Engine &amp; Data Source</h2>
             <Badge
@@ -272,7 +272,7 @@ export default function WorkspaceOverviewPage() {
               <IconArrowRight size={14} />
             </Link>
           </div>
-        </SpotlightCard>
+        </TiltSpringCard>
       </section>
 
       {/* Live Indian Market Watchlist Table */}
@@ -370,7 +370,7 @@ export default function WorkspaceOverviewPage() {
           )}
         </div>
 
-        <div className="table-wrap">
+        <AutoAnimateList className="table-wrap">
           <table>
             <thead>
               <tr>
@@ -471,7 +471,7 @@ export default function WorkspaceOverviewPage() {
               )}
             </tbody>
           </table>
-        </div>
+        </AutoAnimateList>
 
         {totalPages > 1 && (
           <div className="row-between" style={{ paddingTop: 4 }}>

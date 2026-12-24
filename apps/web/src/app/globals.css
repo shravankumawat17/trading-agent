@@ -14,42 +14,43 @@
   --font-sans-family: var(--font-sans), "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono-family: var(--font-mono), "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
 
-  /* Crisp White Surfaces */
-  --bg-canvas: #f8f9fc;
+  /* Crisp Pearl-White Surfaces with Subtle Violet Harmony */
+  --bg-canvas: #f6f5fb;
   --bg-nav: #ffffff;
   --bg-surface: #ffffff;
-  --bg-elevated: #fafbfe;
-  --bg-subtle: #f1f2f7;
-  --bg-nav-hover: #f3f1fb;
-  --bg-nav-active: #ede9fe;
+  --bg-elevated: #faf9fe;
+  --bg-subtle: #eeecf8;
+  --bg-nav-hover: #f2effc;
+  --bg-nav-active: #eae4fe;
 
-  --border: #e4e6ef;
-  --border-strong: #cfd3e2;
-  --nav-border: #e6e8f0;
+  --border: #e2dff0;
+  --border-strong: #ccc6e3;
+  --nav-border: #e5e2f2;
 
-  /* Obsidian Black Typography */
-  --text-primary: #09090b;
-  --text-secondary: #3f4354;
-  --text-muted: #666b7e;
-  --nav-text: #09090b;
-  --nav-text-muted: #52576a;
+  /* Rich Obsidian-Indigo Typography */
+  --text-primary: #0d0b18;
+  --text-secondary: #3c3954;
+  --text-muted: #635f7d;
+  --nav-text: #0d0b18;
+  --nav-text-muted: #524e6b;
 
-  /* Single Brand Accent — Electric Violet */
+  /* Brand Accent — Deep Indigo to Electric Violet */
   --accent: #6d28d9;
   --accent-hover: #5b21b6;
-  --accent-soft: #f3efff;
+  --accent-gradient: linear-gradient(135deg, #5b21b6 0%, #7c3aed 100%);
+  --accent-soft: #f2edff;
   --accent-border: #c4b5fd;
   --accent-contrast: #ffffff;
 
-  /* Landing Stage (same White + Black + Violet world) */
+  /* Landing Stage */
   --stage-bg: #ffffff;
-  --stage-surface: #f8f9fc;
+  --stage-surface: #f6f5fb;
   --stage-surface-alt: #ffffff;
-  --stage-border: #e4e6ef;
+  --stage-border: #e2dff0;
   --stage-border-strong: #c4b5fd;
-  --stage-ink: #09090b;
-  --stage-ink-muted: #4b5063;
-  --stage-ink-subtle: #6b7280;
+  --stage-ink: #0d0b18;
+  --stage-ink-muted: #4b4764;
+  --stage-ink-subtle: #6b6785;
 
   /* Market Semantics (Crisp Emerald Up / Crimson Down) */
   --pos-fg: #057a55;
@@ -72,11 +73,13 @@
   --neutral-bg: #f2f3f8;
   --neutral-border: #dfe2ec;
 
-  --radius-xs: 5px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 22px;
+  --radius-xs: 6px;
+  --radius-sm: 11px;
+  --radius-btn: 14px;
+  --radius-btn-sm: 11px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-xl: 24px;
   --radius-pill: 999px;
 
   --shadow-xs: 0 1px 2px rgba(9, 9, 11, 0.04);
@@ -372,7 +375,7 @@ a:hover {
   gap: 7px;
   height: 38px;
   padding: 0 16px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-btn);
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -382,13 +385,14 @@ a:hover {
   cursor: pointer;
   white-space: nowrap;
   text-decoration: none;
-  transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out), transform 140ms var(--ease-out);
+  transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .btn-landing-outline:hover {
-  background: var(--bg-subtle);
-  border-color: var(--text-primary);
-  transform: translateY(-1px);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  transform: translateY(-1.5px);
   text-decoration: none;
 }
 
@@ -398,10 +402,10 @@ a:hover {
   justify-content: center;
   gap: 8px;
   height: 38px;
-  padding: 0 18px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--accent);
-  background: var(--accent);
+  padding: 0 20px;
+  border-radius: var(--radius-btn);
+  border: 1px solid #5b21b6;
+  background: var(--accent-gradient, #6d28d9);
   color: #ffffff;
   font-family: inherit;
   font-size: 13px;
@@ -410,19 +414,20 @@ a:hover {
   white-space: nowrap;
   text-decoration: none;
   box-shadow: 0 8px 22px -8px rgba(109, 40, 217, 0.55);
-  transition: background 150ms var(--ease-out), transform 140ms var(--ease-out), box-shadow 150ms var(--ease-out);
+  transition: filter 150ms var(--ease-out), transform 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms var(--ease-out);
 }
 
 .btn-landing-violet:hover {
-  background: var(--accent-hover);
-  transform: translateY(-1px);
-  box-shadow: 0 12px 28px -8px rgba(109, 40, 217, 0.65);
+  filter: brightness(1.06);
+  transform: translateY(-1.5px);
+  box-shadow: 0 12px 28px -8px rgba(109, 40, 217, 0.68);
   text-decoration: none;
 }
 
 .btn-landing-lg {
   height: 46px;
-  padding: 0 24px;
+  padding: 0 26px;
+  border-radius: 16px;
   font-size: 14px;
 }
 
@@ -1216,8 +1221,8 @@ p {
   justify-content: center;
   gap: 6px;
   height: 36px;
-  padding: 0 14px;
-  border-radius: var(--radius-sm);
+  padding: 0 15px;
+  border-radius: var(--radius-btn);
   border: 1px solid var(--border-strong);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -1227,7 +1232,7 @@ p {
   cursor: pointer;
   text-decoration: none;
   white-space: nowrap;
-  transition: background 130ms var(--ease-out), border-color 130ms var(--ease-out), transform 120ms var(--ease-out);
+  transition: background 140ms var(--ease-out), border-color 140ms var(--ease-out), transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 140ms var(--ease-out);
 }
 
 .btn:disabled {
@@ -1236,36 +1241,37 @@ p {
 }
 
 .btn:active:not(:disabled) {
-  transform: scale(0.985);
+  transform: scale(0.972);
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--bg-subtle);
-  border-color: var(--text-primary);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
   text-decoration: none;
 }
 
 .btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-gradient, var(--accent));
+  border-color: #5b21b6;
   color: #ffffff;
   box-shadow: 0 4px 14px -6px rgba(109, 40, 217, 0.55);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  filter: brightness(1.06);
+  background: var(--accent-gradient, var(--accent-hover));
+  border-color: #5b21b6;
 }
 
 .btn-dark {
-  background: #09090b;
-  border-color: #09090b;
+  background: #0d0b18;
+  border-color: #0d0b18;
   color: #ffffff;
 }
 
 .btn-dark:hover:not(:disabled) {
-  background: #27272a;
-  border-color: #27272a;
+  background: #1f1a38;
+  border-color: #1f1a38;
 }
 
 .btn-danger {
@@ -1286,7 +1292,8 @@ p {
 
 .btn-sm {
   height: 32px;
-  padding: 0 11px;
+  padding: 0 12px;
+  border-radius: var(--radius-btn-sm);
   font-size: 12.5px;
 }
 
@@ -2558,6 +2565,200 @@ html.lenis body {
     transition: none;
   }
   .ticker-marquee-track {
+    animation: none;
+  }
+}
+
+/* React Spring Tilt Card */
+.tilt-spring-card {
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+/* ReactBits BlurTextReveal */
+.blur-reveal {
+  display: block;
+}
+
+.blur-word {
+  display: inline-block;
+  opacity: 0;
+  filter: blur(8px);
+  transform: translate3d(0, 10px, 0);
+  transition:
+    opacity 460ms var(--ease-out),
+    filter 520ms var(--ease-out),
+    transform 460ms var(--ease-out);
+}
+
+.blur-reveal.is-visible .blur-word {
+  opacity: 1;
+  filter: blur(0);
+  transform: translate3d(0, 0, 0);
+}
+
+/* ReactBits ShinyBadge */
+.shiny-badge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  background: linear-gradient(110deg, #f2edff 20%, #ffffff 48%, #ede9fe 75%);
+  background-size: 220% 100%;
+  border: 1px solid var(--accent-border);
+  animation: rl-shine 4.2s ease-in-out infinite;
+}
+
+@keyframes rl-shine {
+  0%,
+  100% {
+    background-position: 100% 0;
+  }
+  50% {
+    background-position: 0 0;
+  }
+}
+
+/* ClickSpark 2D Effect */
+.click-spark-host {
+  position: relative;
+}
+
+.click-spark-ring {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  margin-top: -4px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(124, 58, 237, 0.75);
+  pointer-events: none;
+  z-index: 200;
+  animation: rl-spark-ring 440ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.click-spark-ray {
+  position: absolute;
+  width: 7px;
+  height: 2px;
+  border-radius: 999px;
+  background: #7c3aed;
+  pointer-events: none;
+  z-index: 200;
+  animation: rl-spark-ray 440ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes rl-spark-ring {
+  from {
+    transform: scale(0.5);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(4.2);
+    opacity: 0;
+  }
+}
+
+@keyframes rl-spark-ray {
+  from {
+    transform: translate3d(0, 0, 0) rotate(var(--rot, 0deg)) scaleX(1);
+    opacity: 1;
+  }
+  to {
+    transform: translate3d(var(--dx, 20px), var(--dy, 0px), 0) rotate(var(--rot, 0deg)) scaleX(0.2);
+    opacity: 0;
+  }
+}
+
+/* Anime.js Staggered SVG Path Draw */
+.anime-svg-stage {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.anime-path-line {
+  stroke-dasharray: 460;
+  stroke-dashoffset: 460;
+  transition: stroke-dashoffset 1100ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.anime-svg-stage.is-drawn .anime-path-line {
+  stroke-dashoffset: 0;
+}
+
+.anime-node {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0.2);
+  transition:
+    opacity 320ms var(--ease-out),
+    transform 420ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.anime-svg-stage.is-drawn .anime-node-1 {
+  opacity: 1;
+  transform: scale(1);
+  transition-delay: 280ms;
+}
+.anime-svg-stage.is-drawn .anime-node-2 {
+  opacity: 1;
+  transform: scale(1);
+  transition-delay: 520ms;
+}
+.anime-svg-stage.is-drawn .anime-node-3 {
+  opacity: 1;
+  transform: scale(1);
+  transition-delay: 760ms;
+}
+.anime-svg-stage.is-drawn .anime-node-4 {
+  opacity: 1;
+  transform: scale(1);
+  transition-delay: 980ms;
+}
+
+/* AutoAnimate-style smooth entry for dynamically filtered rows */
+.auto-animate-list tbody tr {
+  animation: rl-row-enter 260ms var(--ease-out) both;
+}
+
+@keyframes rl-row-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .blur-word {
+    opacity: 1;
+    filter: none;
+    transform: none;
+    transition: none;
+  }
+  .shiny-badge {
+    animation: none;
+  }
+  .anime-path-line {
+    stroke-dashoffset: 0;
+    transition: none;
+  }
+  .anime-node {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .auto-animate-list tbody tr {
     animation: none;
   }
 }
